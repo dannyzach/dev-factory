@@ -1,0 +1,19 @@
+{
+  "ticket": "T-006",
+  "title": "Receipt text",
+  "startedAt": "2026-12-14T07:24:14.449Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:24:14.449Z",
+      "stage": "architect",
+      "verdict": "PASS",
+      "notes": "Fits the system; new receipt module reuses money helpers and Cart.total; item-line format moved to Cart.item_lines with old inline copy deleted."
+    },
+    {
+      "at": "2026-12-14T07:24:14.575Z",
+      "stage": "status",
+      "from": "ready",
+      "to": "specced"
+    }
+  ]
+}

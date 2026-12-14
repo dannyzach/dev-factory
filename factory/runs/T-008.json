@@ -1,0 +1,13 @@
+{
+  "ticket": "T-008",
+  "title": "Run the tests in GitHub Actions",
+  "startedAt": "2026-12-14T07:23:57.767Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:23:57.767Z",
+      "stage": "status",
+      "from": "ready",
+      "to": "specced"
+    }
+  ]
+}

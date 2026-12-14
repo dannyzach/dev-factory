@@ -1,0 +1,16 @@
+{
+  "ticket": "T-005",
+  "title": "Coupons",
+  "startedAt": "2026-12-14T07:23:48.231Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:23:48.231Z",
+      "stage": "needs-human",
+      "from": "ready",
+      "to": "needs-human",
+      "note": "What is a coupon? Options: (a) a code from a fixed table that takes a percent off the whole cart, (b) a fixed amount off in agorot, (c) both, plus rules such as expiry, minimum total or stacking. Spec writer recommends (a), with the real codes and percents from the owner."
+    }
+  ],
+  "outcome": "needs-human",
+  "finishedAt": "2026-12-14T07:23:48.231Z"
+}

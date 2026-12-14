@@ -1,0 +1,19 @@
+{
+  "ticket": "T-007",
+  "title": "Minimum price in format_price",
+  "startedAt": "2026-12-14T07:24:32.800Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:24:32.800Z",
+      "stage": "architect",
+      "verdict": "PASS",
+      "notes": "2 NOTEs: rule enforced at print time not input, and may block T-005 coupons showing a negative line; non-negative price rule not written in CLAUDE.md/decisions."
+    },
+    {
+      "at": "2026-12-14T07:24:32.931Z",
+      "stage": "status",
+      "from": "ready",
+      "to": "specced"
+    }
+  ]
+}
