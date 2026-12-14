@@ -1,6 +1,5 @@
 {
   "name": "factory",
-  "version": "2.0.0",
   "description": "A software factory for Claude Code: tickets go in; specs, architect review, parallel builds in git worktrees, a gate script, three independent graders, an approval gate and a pull-request merge queue; tested code comes out on the default branch. Works on a computer and in cloud sessions.",
   "author": { "name": "dannyzach" },
   "repository": "https://github.com/dannyzach/dev-factory",

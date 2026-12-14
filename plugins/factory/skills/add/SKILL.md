@@ -1,11 +1,17 @@
 ---
 description: Files a new factory ticket.
 argument-hint: "<title> [details]"
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
 
 # Add a ticket: $ARGUMENTS
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 Run `factory add --title "<title>" --body "<the details given>"` from the
 repository root. Useful options: `--type feature|defect|cleanup`,

@@ -1,10 +1,16 @@
 ---
 description: Sets up the factory in the current repository. Finds the project's setup and check commands, the shared files, and the rules for what goes to the owner; writes factory/config.json, permissions, .gitignore entries and the project rules; then runs preflight. Use once per repository, or again to re-check.
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
 
 # Set up the factory in this repository
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 The factory works only if each station can run the project's checks with one
 command. This skill finds those commands, records them, and creates the files

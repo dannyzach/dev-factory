@@ -12,13 +12,12 @@ for what was changed.
 ```
 .claude-plugin/marketplace.json     the marketplace entry, name `dev-factory`
 plugins/factory/
-  .claude-plugin/plugin.json        the plugin manifest (bump `version` on each change)
+  .claude-plugin/plugin.json        the plugin manifest. No `version` field: each commit on main is a new version
   agents/                           the stations: spec-writer, architect, builder,
                                     evaluator, robustness, simplicity, approver
   skills/                           init, add, board, run, approve, reject, improve
   hooks/hooks.json                  edit check and the builder's stop cord
   scripts/cli.ts                    the deterministic half: ledger, gate, merge queue
-  bin/factory                       puts the CLI on PATH as `factory`
   templates/                        files that /factory:init copies into a project
   test/                             tests of the CLI (no network)
 ```
@@ -30,6 +29,7 @@ plugins/factory/
 
 ## Rules
 
+- No top-level `bin/` folder in the plugin: claude.ai rejects it. Skills call the CLI by its full path.
 - One runtime: Node 22.18+ with TypeScript type stripping. No dependencies, no build step, no bash scripts, no `jq`. The same code must run on Linux (cloud sessions), macOS and Windows (Git Bash).
 - What can be decided by a script is decided in `cli.ts`, not by an agent. Agents judge; the script records, checks and merges.
 - Each change to `cli.ts` comes with a test in `test/cli.test.ts`. For a defect, the failing test comes first.
