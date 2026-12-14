@@ -9,7 +9,7 @@ disable-model-invocation: true
 ## The `factory` command
 
 In this text, `factory <command>` means: run
-`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>`
 from the repository root. Type the full line each time.
 
 The factory works only if each station can run the project's checks with one
@@ -21,14 +21,17 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. Talk to the owner in the
 owner's language, in plain words. Ask all your questions in one message.
 
 ## 1. Check the basics
-- The current directory is the root of a git repository with a commit and an `origin` on GitHub.
-- `node -v` is 22.18 or newer (the factory CLI runs on Node, whatever the project's language).
-- `gh api user --jq .login` (or `gh api repos/<owner>/<repo> --jq .full_name`) answers: the line
-  opens and merges pull requests with `gh api`.
-- The default branch: `git symbolic-ref --short refs/remotes/origin/HEAD`. Do
-  not assume `main`.
+Run `factory doctor`. It changes nothing. It reports the Node version, the
+repository, the default branch (do not assume `main`), how GitHub is reached
+and whether git can push.
 
-Stop and say what is missing if one of these fails.
+The factory needs only git and Node 18 or newer. It reaches GitHub with the
+`gh` tool if that is installed, else with a token in `GH_TOKEN`, else with
+the login that git already uses. So do not tell the owner to install `gh`,
+to change the Node version or to use a package manager when doctor is green.
+
+If doctor lists problems, stop. Give the owner the corrections that doctor
+prints, word for word, and no others.
 
 ## 2. Find the commands
 Read the package files (`package.json`, `pyproject.toml`, `requirements.txt`,
@@ -65,8 +68,7 @@ ticket is to make it green.
 - **merge.auto**: ask the owner: "When all checks pass and no rule above
   applies, may the line merge without you?" `true` or `false`.
 - **merge.ci**: `required` if the repository has CI that runs on pull
-  requests (workflow files exist and
-  `gh api repos/<owner>/<repo>/commits/<default branch>/check-runs` shows runs), else
+  requests (a file under `.github/workflows/` has a `pull_request` trigger), else
   `none`. With `none`, tell the owner that the line's own run of `check` is the only test before a merge.
 - **flowDocs**: documents that a builder may update outside its spec's file list (`docs/modules.md`).
 

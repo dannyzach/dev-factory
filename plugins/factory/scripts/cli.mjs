@@ -1,12 +1,14 @@
 // The factory's deterministic half. Agents decide; this script records,
 // selects, checks and merges, so those steps behave the same on every run.
 //
-//   node scripts/cli.ts <command> [args]     run it from the repository the factory works on
+//   node scripts/cli.mjs <command> [args]     run it from the repository the factory works on
 //
-// The skills call it as: node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>.
+// Plain JavaScript, no dependencies, Node 18 or newer.
+// The skills call it as: node "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>.
 // There is no bin/ launcher: claude.ai rejects plugins with a top-level bin/ folder.
 //
 // Commands
+//   doctor                          what this machine has and what is missing; changes nothing
 //   preflight                       check that the line can run; bring in the latest default branch
 //   board                           show every ticket grouped by status
 //   next [n]                        JSON list of up to n tickets ready to start
@@ -32,109 +34,71 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+if (Number(process.versions.node.split(".")[0]) < 18) {
+  console.error(`factory: Node ${process.versions.node} is too old. Node 18 or newer is needed.`);
+  process.exit(1);
+}
+
 // ---------- types and defaults ----------
 
-const STATUSES = ["ready", "specced", "building", "reviewing", "approved", "needs-human", "merged", "rejected"] as const;
-type Status = (typeof STATUSES)[number];
-const TERMINAL: Status[] = ["merged", "rejected"];
+const STATUSES = ["ready", "specced", "building", "reviewing", "approved", "needs-human", "merged", "rejected"];
+
+const TERMINAL = ["merged", "rejected"];
 
 const DEFAULTS = {
   defaultBranch: "main",
   maxParallel: 3,
   maxRounds: 2,
   commands: { setup: "true", check: "true", e2e: "true", screenshot: "true", preflight: "true" },
-  editChecks: {} as Record<string, string>,
+  editChecks: {},
   testPaths: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
-  protected: [] as string[],
+  protected: [],
   escalateProtected: true,
   alwaysEscalate: [".claude/", ".github/", "factory/config.json"],
   ignore: ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
-  flowDocs: [] as string[],
+  flowDocs: [],
   maxDiffLines: 400,
   maxSkippedTests: 0,
   skippedPattern: "(\\d+) skipped",
-  merge: { auto: true, ci: "none" as "none" | "required", ciTimeoutMinutes: 20, branchPrefix: "factory/" },
-  architect: { specReview: "features" as "features" | "always" | "never", systemReviewEvery: 3 },
-  migrations: undefined as { path: string; destructive: string } | undefined,
+  merge: { auto: true, ci: "none"                       , ciTimeoutMinutes: 20, branchPrefix: "factory/" },
+  architect: { specReview: "features"                                   , systemReviewEvery: 3 },
+  migrations: undefined,
 };
-type Config = typeof DEFAULTS;
-
-interface Ticket {
-  id: string;
-  title: string;
-  status: Status;
-  type: string;
-  priority: number;
-  depends_on: string[];
-  source: string;
-  body: string;
-  file: string;
-}
-
-interface RunEvent {
-  at: string;
-  stage: string;
-  [key: string]: unknown;
-}
-
-interface RunRecord {
-  ticket: string;
-  title: string;
-  startedAt: string;
-  finishedAt?: string;
-  outcome?: string;
-  events: RunEvent[];
-}
-
-interface Spec {
-  type: string;
-  files: string[];
-  touches_protected: boolean;
-  no_test_needed: boolean;
-  line_budget: number | undefined;
-  text: string;
-}
-
-interface Check {
-  check: string;
-  pass: boolean;
-  detail: string;
-}
 
 // ---------- small tools ----------
 
-function now(): string {
+function now() {
   return new Date().toISOString();
 }
 
-function fail(message: string, code = 1): never {
+function fail(message, code = 1) {
   console.error(`factory: ${message}`);
   process.exit(code);
 }
 
-function sleep(ms: number): void {
+function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function run(cmd: string, args: string[], cwd: string): { ok: boolean; out: string } {
+function run(cmd, args, cwd) {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd() };
 }
 
 // Runs one of the project's own commands (from factory/config.json) in a shell.
-function shell(command: string, cwd: string): { ok: boolean; out: string } {
+function shell(command, cwd) {
   const sh = process.env.FACTORY_SHELL ?? (process.platform === "win32" ? "bash" : "/bin/sh");
   return run(sh, ["-c", command], cwd);
 }
 
-function gitIn(cwd: string, args: string[], allowFail = false): { ok: boolean; out: string } {
+function gitIn(cwd, args, allowFail = false) {
   const r = run("git", args, cwd);
   if (!r.ok && !allowFail) fail(`git ${args.join(" ")} failed in ${cwd}:\n${r.out}`);
   return r;
 }
 
-let rootCache: string | undefined;
-function root(): string {
+let rootCache;
+function root() {
   if (!rootCache) {
     const r = run("git", ["rev-parse", "--show-toplevel"], process.cwd());
     if (!r.ok) fail("not inside a git repository");
@@ -143,14 +107,14 @@ function root(): string {
   return rootCache;
 }
 
-function git(args: string[], allowFail = false): { ok: boolean; out: string } {
+function git(args, allowFail = false) {
   return gitIn(root(), args, allowFail);
 }
 
-function loadConfig(dir: string): Config {
+function loadConfig(dir) {
   const path = join(dir, "factory", "config.json");
   if (!existsSync(path)) fail(`${path} not found. Run /factory:init in this repository first.`);
-  const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<Config>;
+  const raw = JSON.parse(readFileSync(path, "utf8"));
   return {
     ...DEFAULTS,
     ...raw,
@@ -160,15 +124,15 @@ function loadConfig(dir: string): Config {
   };
 }
 
-let configCache: Config | undefined;
-function config(): Config {
+let configCache;
+function config() {
   configCache ??= loadConfig(root());
   return configCache;
 }
 
 // A path glob: '**' is any number of folders, '*' is one name part. A pattern
 // that ends with '/' matches everything under that folder.
-function globToRegex(glob: string): RegExp {
+function globToRegex(glob) {
   if (glob.endsWith("/")) glob += "**";
   let out = "";
   for (let i = 0; i < glob.length; ) {
@@ -180,7 +144,7 @@ function globToRegex(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-function matches(path: string, globs: string[]): boolean {
+function matches(path, globs) {
   return globs.some((g) => globToRegex(g).test(path));
 }
 
@@ -191,11 +155,11 @@ function paths() {
   return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs") };
 }
 
-function parseTicket(file: string): Ticket {
+function parseTicket(file) {
   const raw = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
   const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!match) throw new Error(`${file} has no frontmatter`);
-  const fields: Record<string, string> = {};
+  const fields = {};
   for (const line of match[1].split("\n")) {
     const kv = line.match(/^(\w+):\s*(.*)$/);
     if (kv) fields[kv[1]] = kv[2].trim();
@@ -204,7 +168,7 @@ function parseTicket(file: string): Ticket {
   return {
     id: fields.id,
     title: fields.title,
-    status: (fields.status ?? "ready") as Status,
+    status: (fields.status ?? "ready"),
     type: fields.type ?? "feature",
     priority: Number(fields.priority ?? 5),
     depends_on: deps,
@@ -214,7 +178,7 @@ function parseTicket(file: string): Ticket {
   };
 }
 
-function writeTicket(t: Ticket): void {
+function writeTicket(t) {
   const front = [
     "---",
     `id: ${t.id}`,
@@ -230,7 +194,7 @@ function writeTicket(t: Ticket): void {
   writeFileSync(t.file, `${front}${t.body}\n`);
 }
 
-function allTickets(): Ticket[] {
+function allTickets() {
   const dir = paths().tickets;
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
@@ -239,7 +203,7 @@ function allTickets(): Ticket[] {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function getTicket(id: string): Ticket {
+function getTicket(id) {
   const t = allTickets().find((x) => x.id === id);
   if (!t) fail(`unknown ticket ${id}`);
   return t;
@@ -248,25 +212,25 @@ function getTicket(id: string): Ticket {
 // ---------- specs ----------
 
 // Reads the block between the first two '---' lines: 'key: value' and '- item' lists.
-function readSpec(mainRoot: string, id: string): Spec | undefined {
+function readSpec(mainRoot, id) {
   const file = join(mainRoot, "factory", "specs", `${id}.md`);
   if (!existsSync(file)) return undefined;
   const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
   const block = text.match(/^---\n([\s\S]*?)\n---/);
-  const data: Record<string, string | string[]> = {};
+  const data = {};
   let key = "";
   for (const line of (block?.[1] ?? "").split("\n")) {
     const item = line.match(/^\s+-\s+(.*)$/);
     const pair = line.match(/^([A-Za-z_]+):\s*(.*)$/);
     if (item && key) {
       if (!Array.isArray(data[key])) data[key] = [];
-      (data[key] as string[]).push(item[1].replace(/\s+#.*$/, "").trim().replace(/^["'`]|["'`]$/g, ""));
+      (data[key]            ).push(item[1].replace(/\s+#.*$/, "").trim().replace(/^["'`]|["'`]$/g, ""));
     } else if (pair) {
       key = pair[1];
       data[key] = pair[2].replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
     }
   }
-  const yes = (v: unknown) => String(v ?? "no").toLowerCase() === "yes";
+  const yes = (v) => String(v ?? "no").toLowerCase() === "yes";
   const budget = Number(String(data.line_budget ?? "").replace("+", ""));
   return {
     type: String(data.type || "feature"),
@@ -278,9 +242,9 @@ function readSpec(mainRoot: string, id: string): Spec | undefined {
   };
 }
 
-function specCheck(id: string): void {
+function specCheck(id) {
   const spec = readSpec(root(), id);
-  const problems: string[] = [];
+  const problems = [];
   if (!spec) {
     problems.push(`factory/specs/${id}.md does not exist`);
   } else {
@@ -303,10 +267,10 @@ function specCheck(id: string): void {
 
 // Tickets can build at the same time when no file is on two 'files' lists and
 // at most one of them changes protected (shared) files.
-function overlap(ids: string[]): void {
-  const parallel: string[] = [];
-  const deferred: { id: string; reason: string }[] = [];
-  const taken: { id: string; spec: Spec }[] = [];
+function overlap(ids) {
+  const parallel = [];
+  const deferred = [];
+  const taken = [];
   for (const id of ids) {
     const spec = readSpec(root(), id);
     if (!spec) {
@@ -328,17 +292,17 @@ function overlap(ids: string[]): void {
 
 // ---------- run records ----------
 
-function runPath(id: string): string {
+function runPath(id) {
   return join(paths().runs, `${id}.json`);
 }
 
-function readRun(t: Ticket): RunRecord {
+function readRun(t) {
   const p = runPath(t.id);
-  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8")) as RunRecord;
+  if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8"));
   return { ticket: t.id, title: t.title, startedAt: now(), events: [] };
 }
 
-function appendEvent(t: Ticket, stage: string, data: Record<string, unknown> = {}): void {
+function appendEvent(t, stage, data = {}) {
   const record = readRun(t);
   record.events.push({ at: now(), stage, ...data });
   if (TERMINAL.includes(t.status) || t.status === "needs-human") {
@@ -354,30 +318,84 @@ function appendEvent(t: Ticket, stage: string, data: Record<string, unknown> = {
 
 // ---------- git and GitHub helpers ----------
 
-function dirtyOutsideFactory(): string[] {
+function dirtyOutsideFactory() {
   const lines = git(["status", "--porcelain"]).out.split("\n").filter(Boolean);
   return lines.map((l) => l.slice(3)).filter((p) => !p.startsWith("factory/"));
 }
 
-function commitLedger(message: string): boolean {
+function commitLedger(message) {
   git(["add", "factory"]);
   if (git(["diff", "--cached", "--quiet", "--", "factory"], true).ok) return false;
   git(["commit", "-m", message, "--no-verify", "--", "factory"]);
   return true;
 }
 
-function repoSlug(): string {
+function repoSlug() {
   const url = git(["remote", "get-url", "origin"], true).out.trim();
   const m = url.match(/([^/:]+)\/([^/]+?)(?:\.git)?\/?$/);
   if (!m) fail(`cannot read owner/repository from the origin address '${url}'`);
   return `${m[1]}/${m[2]}`;
 }
 
-// GitHub through `gh api` (REST only), the one route that works both on a
-// person's computer and in a Claude Code cloud session.
-function gh(args: string[]): { ok: boolean; out: string; json: any } {
-  const r = run(process.env.FACTORY_GH ?? "gh", ["api", ...args], root());
-  let json: any;
+// GitHub REST. Three ways, and the first one that is available is used:
+//   1. the `gh` tool (always present in Claude Code cloud sessions);
+//   2. a token in GH_TOKEN or GITHUB_TOKEN;
+//   3. the login that git itself uses for github.com (its credential helper).
+// So a computer that can `git push` over HTTPS needs nothing more installed.
+let accessCache;
+function githubAccess() {
+  if (accessCache) return accessCache;
+  const tool = process.env.FACTORY_GH ?? "gh";
+  if (!process.env.FACTORY_NO_GH && run(tool, ["--version"], process.cwd()).ok) return (accessCache = { how: "the gh tool", tool });
+  let token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "";
+  let how = "a token from GH_TOKEN / GITHUB_TOKEN";
+  if (!token) {
+    const r = spawnSync("git", ["credential", "fill"], {
+      cwd: root(),
+      input: "protocol=https\nhost=github.com\n\n",
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    token = (r.stdout ?? "").match(/^password=(.+)$/m)?.[1] ?? "";
+    how = "the login that git uses for github.com";
+  }
+  return (accessCache = token ? { how, token } : { how: "none" });
+}
+
+const NO_ACCESS =
+  "no way to reach the GitHub API. Do one of these: (1) install the GitHub tool from https://cli.github.com (the installer file, not a package manager) and run `gh auth login`; " +
+  "(2) create a token at https://github.com/settings/tokens with the 'repo' scope and set it as GH_TOKEN; " +
+  "(3) if git pushes over HTTPS, push one time so that git stores the login.";
+
+function gh(method, path, fields = {}) {
+  const access = githubAccess();
+  let r;
+  if (access.tool) {
+    const args = ["api", "-X", method, path];
+    for (const [k, v] of Object.entries(fields)) args.push("-f", `${k}=${v}`);
+    r = run(access.tool, args, root());
+  } else if (!access.token) {
+    r = { ok: false, out: NO_ACCESS };
+  } else {
+    const base = process.env.FACTORY_API ?? "https://api.github.com";
+    const hasFields = Object.keys(fields).length > 0;
+    const query = method === "GET" && hasFields ? `?${new URLSearchParams(fields)}` : "";
+    // The request goes to curl on stdin, so the token is never on a command line.
+    const request = [
+      `url = "${base}/${path}${query}"`,
+      `request = "${method}"`,
+      `header = "Authorization: Bearer ${access.token}"`,
+      'header = "Accept: application/vnd.github+json"',
+      'header = "User-Agent: factory-plugin"',
+    ];
+    if (method !== "GET" && hasFields) request.push('header = "Content-Type: application/json"', `data = ${JSON.stringify(JSON.stringify(fields))}`);
+    const c = spawnSync("curl", ["-sS", "-w", "\n%{http_code}", "-K", "-"], { input: request.join("\n"), encoding: "utf8" });
+    const text = `${c.stdout ?? ""}`;
+    const cut = text.lastIndexOf("\n");
+    const status = Number(text.slice(cut + 1));
+    r = { ok: c.status === 0 && status >= 200 && status < 300, out: c.status === 0 ? text.slice(0, cut) : `curl failed: ${c.stderr ?? ""}` };
+  }
+  let json;
   try {
     json = JSON.parse(r.out);
   } catch {
@@ -386,7 +404,7 @@ function gh(args: string[]): { ok: boolean; out: string; json: any } {
   return { ...r, json };
 }
 
-function fetchDefault(): string {
+function fetchDefault() {
   const branch = config().defaultBranch;
   // The explicit target makes this work in a single-branch clone (cloud sessions).
   const r = git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], true);
@@ -395,14 +413,14 @@ function fetchDefault(): string {
 }
 
 // Brings the latest default branch into the checkout the line runs in.
-function syncLine(): { ok: boolean; detail: string } {
+function syncLine() {
   const ref = fetchDefault();
   const r = git(["merge", "--no-edit", ref], true);
   if (!r.ok) git(["merge", "--abort"], true);
   return { ok: r.ok, detail: r.out.split("\n").slice(-3).join("\n") };
 }
 
-function worktreeOf(branch: string): string | undefined {
+function worktreeOf(branch) {
   const blocks = git(["worktree", "list", "--porcelain"]).out.split("\n\n");
   for (const b of blocks) {
     if (b.split("\n").includes(`branch refs/heads/${branch}`)) return b.match(/^worktree (.+)$/m)?.[1];
@@ -412,7 +430,7 @@ function worktreeOf(branch: string): string | undefined {
 
 // Runs the project's check command and fails it when tests were skipped: a
 // suite that skips its tests (no database, missing key) proves nothing.
-function runCheck(cwd: string, cfg: Config): { ok: boolean; detail: string } {
+function runCheck(cwd, cfg) {
   const r = shell(cfg.commands.check, cwd);
   const tail = r.out.split("\n").slice(-15).join("\n");
   if (!r.ok) return { ok: false, detail: `'${cfg.commands.check}' failed:\n${tail}` };
@@ -425,9 +443,9 @@ function runCheck(cwd: string, cfg: Config): { ok: boolean; detail: string } {
 
 // ---------- commands: the ledger ----------
 
-function preflight(): void {
+function preflight() {
   const cfg = config();
-  const problems: string[] = [];
+  const problems = [];
   const branch = git(["branch", "--show-current"]).out;
   if (!branch) problems.push("the checkout is not on a branch (detached HEAD)");
   const dirty = dirtyOutsideFactory();
@@ -435,8 +453,8 @@ function preflight(): void {
   const ignore = existsSync(join(root(), ".gitignore")) ? readFileSync(join(root(), ".gitignore"), "utf8") : "";
   if (!ignore.includes(".claude/worktrees")) problems.push("add .claude/worktrees/ to .gitignore");
   const slug = repoSlug();
-  const api = gh([`repos/${slug}`, "--jq", ".full_name"]);
-  if (!api.ok) problems.push(`GitHub is not reachable with 'gh api' for ${slug}: ${api.out.split("\n")[0]}`);
+  const api = gh("GET", `repos/${slug}`);
+  if (!api.ok) problems.push(`GitHub does not answer for ${slug} (through ${githubAccess().how}): ${api.json?.message ?? api.out.split("\n")[0]}`);
   if (!problems.length) {
     commitLedger("factory: ledger before run");
     const sync = syncLine();
@@ -453,7 +471,32 @@ function preflight(): void {
   console.log(JSON.stringify({ ok: true, branch, repository: slug, maxParallel: cfg.maxParallel, maxRounds: cfg.maxRounds, autoMerge: cfg.merge.auto, ci: cfg.merge.ci }));
 }
 
-function board(): void {
+// What this machine has and what is missing, with the exact correction.
+// /factory:init runs it first. It changes nothing.
+function doctor() {
+  const problems = [];
+  const access = githubAccess();
+  const slug = repoSlug();
+  const api = access.how === "none" ? { ok: false } : gh("GET", `repos/${slug}`);
+  if (access.how === "none") problems.push(`GitHub API: ${NO_ACCESS}`);
+  else if (!api.ok) problems.push(`GitHub API: ${slug} does not answer through ${access.how}: ${api.json?.message ?? api.out.split("\n")[0]}`);
+  const push = spawnSync("git", ["push", "--dry-run", "origin", "HEAD:refs/heads/factory/doctor-check"], { cwd: root(), encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  if (push.status !== 0) problems.push(`git cannot push to origin: ${`${push.stderr ?? ""}`.trim().split("\n").slice(-1)[0]}`);
+  if (!access.tool && !run("curl", ["--version"], root()).ok) problems.push("curl is not installed (needed when the gh tool is not there)");
+  const remoteHead = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], true);
+  console.log(JSON.stringify({
+    ok: problems.length === 0,
+    node: process.version,
+    repository: slug,
+    defaultBranch: remoteHead.ok ? remoteHead.out.replace("origin/", "") : "unknown: ask the owner",
+    githubThrough: access.how,
+    canPush: push.status === 0,
+    problems,
+  }, null, 2));
+  process.exit(problems.length ? 1 : 0);
+}
+
+function board() {
   const tickets = allTickets();
   for (const status of STATUSES) {
     const group = tickets.filter((t) => t.status === status);
@@ -464,7 +507,7 @@ function board(): void {
   console.log("");
 }
 
-function next(n: number): void {
+function next(n) {
   const tickets = allTickets();
   const merged = new Set(tickets.filter((t) => t.status === "merged").map((t) => t.id));
   const ready = tickets
@@ -475,7 +518,7 @@ function next(n: number): void {
   console.log(JSON.stringify(ready, null, 2));
 }
 
-function show(id: string): void {
+function show(id) {
   const t = getTicket(id);
   console.log(readFileSync(t.file, "utf8"));
   const spec = join(paths().specs, `${id}.md`);
@@ -483,17 +526,17 @@ function show(id: string): void {
   if (existsSync(runPath(id))) console.log(`\n----- run -----\n${readFileSync(runPath(id), "utf8")}`);
 }
 
-function setStatus(id: string, status: string, note?: string): void {
-  if (!(STATUSES as readonly string[]).includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
+function setStatus(id, status, note) {
+  if (!(STATUSES                     ).includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
   const t = getTicket(id);
   const from = t.status;
-  t.status = status as Status;
+  t.status = status;
   writeTicket(t);
   appendEvent(t, status === "needs-human" ? "needs-human" : "status", { from, to: status, ...(note ? { note } : {}) });
   console.log(`${id}: ${from} -> ${status}`);
 }
 
-function add(argv: string[]): void {
+function add(argv) {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -515,21 +558,21 @@ function add(argv: string[]): void {
     id,
     title: values.title.replace(/\n/g, " "),
     status: "ready",
-    type: values.type!,
+    type: values.type ,
     priority: Number(values.priority),
-    depends_on: values.depends!.split(",").map((s) => s.trim()).filter(Boolean),
-    source: values.source!,
+    depends_on: values.depends .split(",").map((s) => s.trim()).filter(Boolean),
+    source: values.source ,
     body: `## Request\n\n${body.trim() || values.title}`,
     file: join(paths().tickets, `${id}.md`),
   });
   console.log(id);
 }
 
-function log(id: string, stage: string, json?: string): void {
-  let data: Record<string, unknown> = {};
+function log(id, stage, json) {
+  let data = {};
   if (json) {
     try {
-      data = JSON.parse(json) as Record<string, unknown>;
+      data = JSON.parse(json);
     } catch {
       data = { note: json };
     }
@@ -540,7 +583,7 @@ function log(id: string, stage: string, json?: string): void {
 
 // Decisions live in the ledger, numbered by this script, so two sessions
 // cannot give the same number to two decisions.
-function decide(text: string, ticket?: string): string {
+function decide(text, ticket) {
   if (!text) fail("usage: factory decide <text>");
   const file = join(paths().factory, "decisions.md");
   const old = existsSync(file) ? readFileSync(file, "utf8") : "# Decisions\n\nA decision is binding until a later decision replaces it.\n";
@@ -551,7 +594,7 @@ function decide(text: string, ticket?: string): string {
 }
 
 // The owner answers a ticket that stopped with a question before any build.
-function answer(id: string, text: string): void {
+function answer(id, text) {
   if (!id || !text) fail("usage: factory answer <id> <text>");
   const t = getTicket(id);
   if (t.status !== "needs-human") fail(`${id} is '${t.status}', not needs-human`);
@@ -564,15 +607,15 @@ function answer(id: string, text: string): void {
 }
 
 // The architect reviews the whole system every few merged tickets.
-function reviewDue(): void {
+function reviewDue() {
   const file = join(paths().factory, "last-system-review.json");
-  const last = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { commit: string; merged: number }) : { commit: "", merged: 0 };
+  const last = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8"))) : { commit: "", merged: 0 };
   const merged = allTickets().filter((t) => t.status === "merged").length;
   const every = config().architect.systemReviewEvery;
   console.log(JSON.stringify({ due: every > 0 && merged - last.merged >= every, mergedSince: merged - last.merged, every, lastReviewCommit: last.commit }));
 }
 
-function reviewDone(): void {
+function reviewDone() {
   const merged = allTickets().filter((t) => t.status === "merged").length;
   writeFileSync(join(paths().factory, "last-system-review.json"), `${JSON.stringify({ at: now(), commit: git(["rev-parse", "HEAD"]).out.trim(), merged })}\n`);
   console.log("recorded");
@@ -583,10 +626,10 @@ function reviewDone(): void {
 // What the builder changed: {path: [added lines, deleted lines]}, committed or
 // not. The base is where the builder's branch left the line's checkout, so the
 // ledger commits and other tickets' merges never count as the builder's work.
-function builderChanges(mainRoot: string, worktree: string): { base: string; changes: Map<string, [number, number]> } {
+function builderChanges(mainRoot, worktree) {
   const lineHead = gitIn(mainRoot, ["rev-parse", "HEAD"]).out.trim();
   const base = gitIn(worktree, ["merge-base", "HEAD", lineHead]).out.trim();
-  const changes = new Map<string, [number, number]>();
+  const changes = new Map ();
   for (const row of gitIn(worktree, ["diff", "--numstat", "--no-renames", base]).out.split("\n").filter(Boolean)) {
     const [a, d, path] = row.split("\t");
     changes.set(path, a === "-" ? [0, 0] : [Number(a), Number(d)]);
@@ -604,16 +647,16 @@ function builderChanges(mainRoot: string, worktree: string): { base: string; cha
   return { base, changes };
 }
 
-function gateChecks(mainRoot: string, worktree: string, id: string, withCheck: boolean): { pass: boolean; base: string; checks: Check[] } {
+function gateChecks(mainRoot, worktree, id, withCheck) {
   const cfg = loadConfig(mainRoot);
   const spec = readSpec(mainRoot, id);
-  const checks: Check[] = [];
-  const addCheck = (check: string, pass: boolean, detail: string) => checks.push({ check, pass, detail });
+  const checks = [];
+  const addCheck = (check, pass, detail) => checks.push({ check, pass, detail });
   if (!spec) return { pass: false, base: "", checks: [{ check: "spec", pass: false, detail: `no spec for ${id}` }] };
 
   const { base, changes } = builderChanges(mainRoot, worktree);
   const all = [...changes.keys()].filter((p) => !matches(p, cfg.ignore));
-  const isTest = (p: string) => matches(p, cfg.testPaths);
+  const isTest = (p) => matches(p, cfg.testPaths);
   const code = all.filter((p) => !isTest(p) && !matches(p, cfg.flowDocs));
 
   const dirty = gitIn(worktree, ["status", "--porcelain", "--", ".", ":!.factory"]).out;
@@ -623,14 +666,14 @@ function gateChecks(mainRoot: string, worktree: string, id: string, withCheck: b
   addCheck("scope", !outside.length, outside.length ? `changed but not in the spec 'files' list: ${outside.join(", ")}` : "all changed files are in the spec");
 
   // A file that this ticket creates is not yet shared, so it is not a hit.
-  const existed = (p: string) => gitIn(worktree, ["cat-file", "-e", `${base}:${p}`], true).ok;
+  const existed = (p        ) => gitIn(worktree, ["cat-file", "-e", `${base}:${p}`], true).ok;
   const hit = code.filter((p) => matches(p, cfg.protected) && existed(p)).sort();
   addCheck("protected", spec.touches_protected || !hit.length, !hit.length ? "no protected file changed" : `${spec.touches_protected ? "allowed by the spec" : "protected files changed"}: ${hit.join(", ")}`);
 
-  const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p)![0] - changes.get(p)![1], 0);
+  const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p) [0] - changes.get(p) [1], 0);
   addCheck("line_budget", spec.line_budget !== undefined && net <= spec.line_budget, spec.line_budget === undefined ? "line_budget is missing in the spec" : `net code lines ${net >= 0 ? "+" : ""}${net}, budget ${spec.line_budget}`);
 
-  const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p)![0], 0);
+  const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p) [0], 0);
   addCheck("tests_added", testLines > 0 || spec.no_test_needed, `${testLines} test lines added`);
 
   if (withCheck) {
@@ -640,7 +683,7 @@ function gateChecks(mainRoot: string, worktree: string, id: string, withCheck: b
   return { pass: checks.every((c) => c.pass), base, checks };
 }
 
-function gate(id: string, worktree: string, argv: string[]): void {
+function gate(id, worktree, argv) {
   if (!id || !worktree) fail("usage: factory gate <id> <worktree> [--no-check]");
   const result = gateChecks(root(), resolve(worktree), id, !argv.includes("--no-check"));
   appendEvent(getTicket(id), "gate", { pass: result.pass, failed: result.checks.filter((c) => !c.pass).map((c) => c.check) });
@@ -648,7 +691,7 @@ function gate(id: string, worktree: string, argv: string[]): void {
   process.exit(result.pass ? 0 : 1);
 }
 
-function escalationCheck(id: string, branch: string): void {
+function escalationCheck(id, branch) {
   if (!id || !branch) fail("usage: factory escalation-check <id> <branch>");
   const cfg = config();
   const spec = readSpec(root(), id);
@@ -656,7 +699,7 @@ function escalationCheck(id: string, branch: string): void {
   const files = git(["diff", "--name-status", "--no-renames", base, branch]).out.split("\n").filter(Boolean);
   const lines = git(["diff", "--numstat", base, branch]).out.split("\n").filter(Boolean)
     .reduce((sum, row) => sum + (Number(row.split("\t")[0]) || 0) + (Number(row.split("\t")[1]) || 0), 0);
-  const reasons: string[] = [];
+  const reasons = [];
   if (!cfg.merge.auto) reasons.push("this project merges only with the owner's approval (merge.auto is false)");
   for (const row of files) {
     const [kind, path] = row.split("\t");
@@ -677,13 +720,13 @@ function escalationCheck(id: string, branch: string): void {
 
 // ---------- commands: the merge queue ----------
 
-function waitForCi(slug: string, sha: string, cfg: Config): { ok: boolean; detail: string } {
+function waitForCi(slug, sha, cfg) {
   const deadline = Date.now() + cfg.merge.ciTimeoutMinutes * 60_000;
   const noRunsDeadline = Date.now() + 3 * 60_000;
   const wait = Number(process.env.FACTORY_POLL_MS ?? 20_000);
   for (;;) {
-    const r = gh([`repos/${slug}/commits/${sha}/check-runs`]);
-    const runs: { name: string; status: string; conclusion: string | null }[] = r.json?.check_runs ?? [];
+    const r = gh("GET", `repos/${slug}/commits/${sha}/check-runs`);
+    const runs = r.json?.check_runs ?? [];
     if (runs.length && runs.every((c) => c.status === "completed")) {
       const bad = runs.filter((c) => !["success", "neutral", "skipped"].includes(c.conclusion ?? ""));
       return bad.length
@@ -698,13 +741,13 @@ function waitForCi(slug: string, sha: string, cfg: Config): { ok: boolean; detai
 
 // Opens (or finds) the pull request for a pushed branch, waits for CI when the
 // project requires it, and merges with a merge commit.
-function pullRequestAndMerge(remoteBranch: string, sha: string, title: string, body: string): { result: "merged" | "conflict" | "checks-failed" | "blocked"; detail: string; pr?: number } {
+function pullRequestAndMerge(remoteBranch, sha, title, body) {
   const cfg = config();
   const slug = repoSlug();
   const owner = slug.split("/")[0];
-  let pr: number | undefined = gh(["-X", "GET", `repos/${slug}/pulls`, "-f", `head=${owner}:${remoteBranch}`, "-f", "state=open"]).json?.[0]?.number;
+  let pr                     = gh("GET", `repos/${slug}/pulls`, { head: `${owner}:${remoteBranch}`, state: "open" }).json?.[0]?.number;
   if (!pr) {
-    const created = gh(["-X", "POST", `repos/${slug}/pulls`, "-f", `title=${title}`, "-f", `head=${remoteBranch}`, "-f", `base=${cfg.defaultBranch}`, "-f", `body=${body}`]);
+    const created = gh("POST", `repos/${slug}/pulls`, { title, head: remoteBranch, base: cfg.defaultBranch, body });
     pr = created.json?.number;
     if (!pr) return { result: "blocked", detail: `cannot open the pull request: ${created.out.split("\n").slice(0, 3).join(" ")}` };
   }
@@ -714,7 +757,7 @@ function pullRequestAndMerge(remoteBranch: string, sha: string, title: string, b
   }
   let last = "";
   for (let attempt = 0; attempt < 4; attempt++) {
-    const merged = gh(["-X", "PUT", `repos/${slug}/pulls/${pr}/merge`, "-f", "merge_method=merge", "-f", `sha=${sha}`]);
+    const merged = gh("PUT", `repos/${slug}/pulls/${pr}/merge`, { merge_method: "merge", sha });
     if (merged.ok && merged.json?.merged) return { result: "merged", detail: `pull request #${pr}`, pr };
     last = merged.json?.message ?? merged.out.split("\n")[0];
     if (/conflict/i.test(last)) return { result: "conflict", detail: last, pr };
@@ -723,7 +766,7 @@ function pullRequestAndMerge(remoteBranch: string, sha: string, title: string, b
   return { result: "blocked", detail: `GitHub refused the merge of pull request #${pr}: ${last}`, pr };
 }
 
-function finishMerge(t: Ticket, outcome: { result: string; detail: string; pr?: number }, branch: string, exitCode: number): never {
+function finishMerge(t, outcome, branch, exitCode) {
   appendEvent(t, "merge", { result: outcome.result, branch, detail: outcome.detail, ...(outcome.pr ? { pr: outcome.pr } : {}) });
   commitLedger(`factory: ${t.id} ${outcome.result}`);
   console.log(JSON.stringify({ id: t.id, ...outcome }));
@@ -732,7 +775,7 @@ function finishMerge(t: Ticket, outcome: { result: string; detail: string; pr?: 
 
 // Exit codes: 0 merged, 3 conflict with the default branch, 4 checks failed,
 // 5 blocked (push, pull request or CI could not run; a person must look).
-function merge(id: string, branch: string): void {
+function merge(id, branch) {
   if (!id || !branch) fail("usage: factory merge <id> <branch>");
   const cfg = config();
   const t = getTicket(id);
@@ -748,7 +791,7 @@ function merge(id: string, branch: string): void {
     gitIn(root(), ["worktree", "add", "--force", worktree, branch]);
     temporary = true;
   }
-  const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree!], true);
+  const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree ], true);
 
   // The branch must hold the latest default branch, so the checks below (and
   // CI) run on the same code that the merge will produce.
@@ -776,7 +819,7 @@ function merge(id: string, branch: string): void {
   const outcome = pullRequestAndMerge(remoteBranch, sha, `${id}: ${t.title}`, `Built by the factory line from \`factory/specs/${id}.md\`.`);
   if (outcome.result !== "merged") finishMerge(t, outcome, branch, outcome.result === "conflict" ? 3 : outcome.result === "checks-failed" ? 4 : 5);
 
-  gh(["-X", "DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`]);
+  gh("DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`);
   const sync = syncLine();
   t.status = "merged";
   writeTicket(t);
@@ -786,7 +829,7 @@ function merge(id: string, branch: string): void {
 // Sends the ledger commits (tickets, specs, run records) to the default
 // branch through a pull request. It merges only when nothing outside
 // factory/ differs, so product code can never arrive this way.
-function close(): void {
+function close() {
   const cfg = config();
   commitLedger("factory: update ledger");
   const ref = fetchDefault();
@@ -806,7 +849,7 @@ function close(): void {
   }
   const outcome = pullRequestAndMerge(remoteBranch, git(["rev-parse", "HEAD"]).out.trim(), "factory: ledger", "Tickets, specs and run records from the factory line. No product code.");
   if (outcome.result === "merged") {
-    if (current === cfg.defaultBranch) gh(["-X", "DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`]);
+    if (current === cfg.defaultBranch) gh("DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`);
     syncLine();
   }
   console.log(JSON.stringify({ ...outcome, branch: remoteBranch }));
@@ -815,12 +858,12 @@ function close(): void {
 
 // ---------- commands: the report ----------
 
-function report(argv: string[]): void {
+function report(argv) {
   const dir = paths().runs;
   const records = existsSync(dir)
-    ? readdirSync(dir).filter((f) => /^T-\d+\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as RunRecord)
+    ? readdirSync(dir).filter((f) => /^T-\d+\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")))
     : [];
-  const count = (r: RunRecord, test: (e: RunEvent) => boolean) => r.events.filter(test).length;
+  const count = (r, test) => r.events.filter(test).length;
   const rows = records.map((r) => ({
     ticket: r.ticket,
     outcome: r.outcome ?? "in progress",
@@ -828,12 +871,12 @@ function report(argv: string[]): void {
     gateFails: count(r, (e) => e.stage === "gate" && e.pass === false),
     gradeFails: r.events.filter((e) => e.stage === "grade" && e.verdict === "FAIL").map((e) => String(e.grader ?? "?")),
     mergeProblems: r.events.filter((e) => e.stage === "merge" && e.result !== "merged").map((e) => String(e.result)),
-    escalation: [...r.events].reverse().find((e) => e.stage === "needs-human")?.note as string | undefined,
+    escalation: [...r.events].reverse().find((e) => e.stage === "needs-human")?.note,
     minutes: r.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 6000) / 10 : undefined,
   }));
   const done = rows.filter((r) => r.outcome !== "in progress");
   const merged = done.filter((r) => r.outcome === "merged");
-  const tally = (items: string[]) => items.reduce<Record<string, number>>((acc, k) => ((acc[k] = (acc[k] ?? 0) + 1), acc), {});
+  const tally = (items) => items.reduce ((acc, k) => ((acc[k] = (acc[k] ?? 0) + 1), acc), {});
   const summary = {
     finished: done.length,
     merged: merged.length,
@@ -848,7 +891,7 @@ function report(argv: string[]): void {
   if (argv.includes("--json")) return console.log(JSON.stringify({ summary, tickets: rows }, null, 2));
   if (!rows.length) return console.log("no runs yet");
   console.table(rows.map((r) => ({ ticket: r.ticket, outcome: r.outcome, builds: r.builds, "gate fails": r.gateFails, "grade fails": r.gradeFails.join(" ") || "", minutes: r.minutes ?? "" })));
-  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
+  const pct = (a        , b        ) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
   console.log(`finished: ${summary.finished}`);
   console.log(`merged: ${summary.merged} (${pct(summary.merged, summary.finished)})`);
   console.log(`merged on the first build: ${summary.mergedOnFirstBuild} (${pct(summary.mergedOnFirstBuild, summary.merged)})`);
@@ -858,7 +901,7 @@ function report(argv: string[]): void {
 
 // ---------- hooks ----------
 
-function readHookInput(): any {
+function readHookInput() {
   try {
     return JSON.parse(readFileSync(0, "utf8"));
   } catch {
@@ -868,8 +911,8 @@ function readHookInput(): any {
 
 // PostToolUse on Write|Edit: runs the per-file checks in `editChecks` for the
 // edited file. Exit code 2 sends the failure straight back to the agent.
-function hookEdit(): void {
-  const file: string = readHookInput().tool_input?.file_path ?? "";
+function hookEdit() {
+  const file = readHookInput().tool_input?.file_path ?? "";
   if (!file || !existsSync(file)) return;
   const top = run("git", ["rev-parse", "--show-toplevel"], dirname(file));
   if (!top.ok) return;
@@ -890,10 +933,10 @@ function hookEdit(): void {
 // SubagentStop for the builder: the stop cord. A builder cannot report "done"
 // while the gate fails. After MAX_BLOCKS attempts the hook lets it stop; the
 // supervisor runs the gate again and sends the ticket to the owner.
-function hookBuilderStop(): void {
+function hookBuilderStop() {
   const MAX_BLOCKS = 3;
   const input = readHookInput();
-  const message: string = input.last_assistant_message ?? "";
+  const message = input.last_assistant_message ?? "";
   const mainRoot = process.env.CLAUDE_PROJECT_DIR ?? "";
   const worktree = message.match(/^WORKTREE: (.+)$/m)?.[1]?.trim() || input.cwd || "";
   const id = message.match(/^TICKET: (\S+)/m)?.[1] ?? "";
@@ -913,7 +956,7 @@ function hookBuilderStop(): void {
   const problems = result.checks.filter((c) => !c.pass).map((c) => `- ${c.check}: ${c.detail}`).join("\n");
   block(`Not done yet (gate attempt ${blocks + 1} of ${MAX_BLOCKS}).\n${problems}\nFix this, commit, then finish with the required report. If the spec cannot be met inside its limits, write 'NOTES: IMPOSSIBLE, <why>' in the report.`);
 
-  function block(reason: string): void {
+  function block(reason) {
     console.log(JSON.stringify({ decision: "block", reason }));
   }
 }
@@ -922,6 +965,9 @@ function hookBuilderStop(): void {
 
 const [command, ...rest] = process.argv.slice(2);
 switch (command) {
+  case "doctor":
+    doctor();
+    break;
   case "preflight":
     preflight();
     break;
@@ -984,6 +1030,6 @@ switch (command) {
     else if (rest[0] === "builder-stop") hookBuilderStop();
     break;
   default:
-    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 28).join("\n"));
+    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 29).join("\n"));
     process.exit(command ? 1 : 0);
 }

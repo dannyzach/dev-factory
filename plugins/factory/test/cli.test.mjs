@@ -2,7 +2,7 @@
 // bare "GitHub" and a fake `gh`, so nothing here needs the network.
 //   node --test plugins/factory/test/
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,29 +10,22 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CLI = join(here, "..", "scripts", "cli.ts");
+const CLI = join(here, "..", "scripts", "cli.mjs");
 const FAKE_GH = join(here, "fake-gh.mjs");
 chmodSync(FAKE_GH, 0o755);
 
-interface Sandbox {
-  dir: string;
-  work: string;
-  bare: string;
-  env: NodeJS.ProcessEnv;
-}
-
-function git(cwd: string, ...args: string[]): string {
+function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function write(rootDir: string, path: string, content: string): void {
+function write(rootDir, path, content) {
   mkdirSync(dirname(join(rootDir, path)), { recursive: true });
   writeFileSync(join(rootDir, path), content);
 }
 
 // `sessionBranch` gives the shape of a cloud session: the line runs on its own
 // branch, not on the default branch.
-function sandbox(config: Record<string, unknown> = {}, sessionBranch = true): Sandbox {
+function sandbox(config = {}, sessionBranch = true) {
   const dir = mkdtempSync(join(tmpdir(), "factory-test-"));
   const bare = join(dir, "acme", "shop.git");
   mkdirSync(bare, { recursive: true });
@@ -58,9 +51,9 @@ function sandbox(config: Record<string, unknown> = {}, sessionBranch = true): Sa
   return { dir, work, bare, env: { ...process.env, FACTORY_GH: FAKE_GH, FAKE_GH_DIR: dir, FAKE_REMOTE: bare, FACTORY_POLL_MS: "10" } };
 }
 
-function cli(sb: Sandbox, args: string[], extra: { cwd?: string; input?: string; env?: NodeJS.ProcessEnv } = {}) {
+function cli(sb, args, extra = {}) {
   const r = spawnSync(process.execPath, ["--no-warnings", CLI, ...args], { cwd: extra.cwd ?? sb.work, env: { ...sb.env, ...extra.env }, input: extra.input, encoding: "utf8" });
-  let json: any;
+  let json;
   try {
     json = JSON.parse(r.stdout);
   } catch {
@@ -69,7 +62,7 @@ function cli(sb: Sandbox, args: string[], extra: { cwd?: string; input?: string;
   return { code: r.status, out: `${r.stdout}${r.stderr}`, json };
 }
 
-function ticketWithSpec(sb: Sandbox, title: string, front: string): string {
+function ticketWithSpec(sb, title, front) {
   const id = cli(sb, ["add", "--title", title]).out.trim();
   write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\n${front}\n---\n\n# ${id}: ${title}\n\n## Acceptance criteria\n1. It works (check: unit test)\n\n## Needs human\nno\n`);
   cli(sb, ["set", id, "specced"]);
@@ -77,7 +70,7 @@ function ticketWithSpec(sb: Sandbox, title: string, front: string): string {
   return id;
 }
 
-function build(sb: Sandbox, id: string, files: Record<string, string>, commit = true): { branch: string; worktree: string } {
+function build(sb, id, files, commit = true) {
   const branch = `wt-${id}`;
   const worktree = join(sb.work, ".claude", "worktrees", branch);
   git(sb.work, "worktree", "add", "--quiet", "-b", branch, worktree);
@@ -90,7 +83,7 @@ function build(sb: Sandbox, id: string, files: Record<string, string>, commit = 
 }
 
 const SPEC = "type: feature\nfiles:\n  - src/app.txt\ntouches_protected: no\nno_test_needed: no\nline_budget: 5";
-const checksOf = (json: any) => Object.fromEntries(json.checks.map((c: any) => [c.check, c.pass]));
+const checksOf = (json) => Object.fromEntries(json.checks.map((c) => [c.check, c.pass]));
 
 test("gate passes a build that stays inside its spec", () => {
   const sb = sandbox();
@@ -110,7 +103,7 @@ test("gate ignores ledger commits and other merged work on the line", () => {
   write(sb.work, "docs/notes.md", "notes\n");
   git(sb.work, "add", "-A");
   git(sb.work, "commit", "--quiet", "-m", "docs");
-  assert.equal(cli(sb, ["gate", id, worktree]).json.checks.find((c: any) => c.check === "scope").pass, true);
+  assert.equal(cli(sb, ["gate", id, worktree]).json.checks.find((c) => c.check === "scope").pass, true);
 });
 
 test("gate fails on scope, budget, missing tests and uncommitted work", () => {
@@ -121,7 +114,7 @@ test("gate fails on scope, budget, missing tests and uncommitted work", () => {
   const r = cli(sb, ["gate", id, worktree, "--no-check"]);
   assert.equal(r.code, 1);
   assert.deepEqual(checksOf(r.json), { committed: false, scope: false, protected: true, line_budget: false, tests_added: false });
-  assert.match(r.json.checks.find((c: any) => c.check === "scope").detail, /factory\/config\.json.*src\/other\.txt/);
+  assert.match(r.json.checks.find((c) => c.check === "scope").detail, /factory\/config\.json.*src\/other\.txt/);
 });
 
 test("gate: a protected file fails when changed, but not when this ticket creates it", () => {
@@ -139,7 +132,7 @@ test("gate fails when the check command skips tests", () => {
   const sb = sandbox();
   const id = ticketWithSpec(sb, "Add a line", "type: feature\nfiles:\n  - src/app.txt\n  - SKIPS\nno_test_needed: yes\nline_budget: 9");
   const { worktree } = build(sb, id, { SKIPS: "58 passed, 115 skipped in 2.1s\n" });
-  const check = cli(sb, ["gate", id, worktree]).json.checks.find((c: any) => c.check === "check");
+  const check = cli(sb, ["gate", id, worktree]).json.checks.find((c) => c.check === "check");
   assert.equal(check.pass, false);
   assert.match(check.detail, /115 tests were skipped/);
 });
@@ -162,7 +155,7 @@ test("overlap defers a ticket that shares a file or a second ticket on protected
   const d = ticketWithSpec(sb, "D", "files:\n  - src/d/**\ntouches_protected: yes\nline_budget: 5");
   const r = cli(sb, ["overlap", a, b, c, d]).json;
   assert.deepEqual(r.parallel, [a, c]);
-  assert.deepEqual(r.deferred.map((x: any) => x.id), [b, d]);
+  assert.deepEqual(r.deferred.map((x) => x.id), [b, d]);
 });
 
 test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.auto", () => {
@@ -181,7 +174,7 @@ test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.
   assert.match(cli(quiet, ["escalation-check", id2, small.branch]).json.reasons[0], /owner's approval/);
 });
 
-function approvedBuild(sb: Sandbox, files: Record<string, string>) {
+function approvedBuild(sb, files) {
   const id = ticketWithSpec(sb, "Add a line", SPEC);
   const built = build(sb, id, files);
   cli(sb, ["set", id, "approved"]);
@@ -209,7 +202,7 @@ test("merge refuses a ticket that is not approved", () => {
   assert.doesNotMatch(git(sb.bare, "branch", "--list"), /factory/);
 });
 
-function moveMain(sb: Sandbox, files: Record<string, string>): void {
+function moveMain(sb, files) {
   const other = join(sb.dir, `other-${Date.now()}`);
   git(sb.dir, "clone", "--quiet", sb.bare, other);
   git(other, "config", "user.name", "other");
@@ -251,7 +244,7 @@ test("merge: checks run again when the default branch moved, and a failure gives
 });
 
 test("merge with required CI: failing CI is exit 4, no CI is exit 5, green CI merges", () => {
-  const ci = (runs: unknown) => ({ env: { FAKE_CI: JSON.stringify(runs) } });
+  const ci = (runs) => ({ env: { FAKE_CI: JSON.stringify(runs) } });
   let sb = sandbox({ merge: { ci: "required", ciTimeoutMinutes: 0.001 } });
   let t = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
   assert.equal(cli(sb, ["merge", t.id, t.branch], ci([{ name: "tests", status: "completed", conclusion: "failure" }])).code, 4);
@@ -315,7 +308,7 @@ test("edit hook runs the check for the edited file type only", () => {
   const sb = sandbox({ editChecks: { "*.txt": "! grep -q BAD {file}" } });
   write(sb.work, "src/app.txt", "BAD\n");
   write(sb.work, "src/app.py", "BAD\n");
-  const hook = (file: string) => cli(sb, ["hook", "edit"], { input: JSON.stringify({ tool_input: { file_path: join(sb.work, file) } }) });
+  const hook = (file) => cli(sb, ["hook", "edit"], { input: JSON.stringify({ tool_input: { file_path: join(sb.work, file) } }) });
   assert.equal(hook("src/app.txt").code, 2);
   assert.equal(hook("src/app.py").code, 0);
 });
@@ -368,4 +361,54 @@ test("escalation-check sends a change to a shared (protected) file to the owner"
   const id = ticketWithSpec(sb, "Change shared", "files:\n  - src/shared.txt\ntouches_protected: yes\nno_test_needed: yes\nline_budget: 5");
   const { branch } = build(sb, id, { "src/shared.txt": "changed\n", "src/new_shared.txt": "new\n" });
   assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the shared file src/shared.txt"]);
+});
+
+// ---------- a computer without the gh tool ----------
+
+const NO_LOGIN = { FACTORY_NO_GH: "1", GH_TOKEN: "", GITHUB_TOKEN: "", GIT_CONFIG_GLOBAL: join(here, "no-such-file"), GIT_CONFIG_NOSYSTEM: "1" };
+
+async function withFakeApi(sb, body) {
+  const server = spawn(process.execPath, [join(here, "fake-api.mjs")], { env: sb.env, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const url = await new Promise((done) => server.stdout.once("data", (d) => done(`${d}`.trim())));
+    await body({ env: { ...NO_LOGIN, GH_TOKEN: "test-token", FACTORY_API: url } });
+  } finally {
+    server.kill();
+  }
+}
+
+test("without the gh tool, a token is enough: doctor is green and merge works", async () => {
+  const sb = sandbox();
+  await withFakeApi(sb, async (extra) => {
+    const d = cli(sb, ["doctor"], extra);
+    assert.equal(d.code, 0, d.out);
+    assert.match(d.json.githubThrough, /token/);
+    assert.equal(d.json.canPush, true);
+    const { id, branch } = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+    const r = cli(sb, ["merge", id, branch], extra);
+    assert.equal(r.code, 0, r.out);
+    assert.match(git(sb.bare, "show", "main:src/app.txt"), /four/);
+  });
+});
+
+test("without the gh tool, a bad token is reported and nothing is merged", async () => {
+  const sb = sandbox();
+  await withFakeApi(sb, async (extra) => {
+    const bad = { env: { ...extra.env, GH_TOKEN: "wrong" } };
+    const d = cli(sb, ["doctor"], bad);
+    assert.equal(d.code, 1);
+    assert.match(d.json.problems.join(" "), /Bad credentials/);
+    const { id, branch } = approvedBuild(sb, { "src/app.txt": "x\n" });
+    assert.notEqual(cli(sb, ["merge", id, branch], bad).code, 0);
+    assert.doesNotMatch(git(sb.bare, "show", "main:src/app.txt"), /x/);
+  });
+});
+
+test("doctor with no gh tool, no token and no git login tells the owner what to do", () => {
+  const sb = sandbox();
+  const d = cli(sb, ["doctor"], { env: NO_LOGIN });
+  assert.equal(d.code, 1);
+  assert.equal(d.json.githubThrough, "none");
+  assert.match(d.json.problems.join(" "), /cli\.github\.com.*GH_TOKEN/);
+  assert.match(cli(sb, ["preflight"], { env: NO_LOGIN }).json.problems.join(" "), /GH_TOKEN/);
 });

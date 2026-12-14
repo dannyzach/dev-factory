@@ -50,7 +50,7 @@ All other tickets merge without you.
 
 ## Install
 
-**On a computer** (needs Node 22.18 or newer, git, and the GitHub CLI `gh`, logged in):
+**On a computer** (needs git and Node 18 or newer. The GitHub tool `gh` is not needed: without it the line uses a token in `GH_TOKEN`, or the login that git already uses. `/factory:init` checks this and says what is missing):
 
 ```
 claude plugin marketplace add dannyzach/dev-factory
@@ -111,7 +111,7 @@ factory/kaizen.md       the improvement backlog
 |---|---|---|
 | Where it runs | A computer that stays on | A computer or a cloud session |
 | Merge | Local merge into `main`; `git push` is denied | Push, pull request, CI when required, merge. One route in both places |
-| Scripts | TypeScript + bash hooks + `jq` | One Node script, no other tools |
+| Scripts | TypeScript + bash hooks + `jq` | One plain JavaScript file, Node 18+, no other tools |
 | Spec | Goal and 3 to 6 criteria | The same, plus the file list, existing code to use, code to delete, line budget |
 | Gate | Checks pass, work committed | Also scope, protected files, line budget, tests added, no skipped tests |
 | Grading | One evaluator, against the spec | Three graders: spec, robustness, simplicity |
@@ -123,7 +123,7 @@ factory/kaizen.md       the improvement backlog
 ## Develop the plugin
 
 ```
-node --no-warnings --test plugins/factory/test/cli.test.ts    # the tests, no network
+node --no-warnings --test plugins/factory/test/cli.test.mjs    # the tests, no network
 claude --plugin-dir plugins/factory                           # try the working copy
 ```
 

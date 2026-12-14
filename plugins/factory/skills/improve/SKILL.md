@@ -10,7 +10,7 @@ disable-model-invocation: true
 ## The `factory` command
 
 In this text, `factory <command>` means: run
-`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>`
 from the repository root. Type the full line each time.
 
 A factory that does not learn repeats its errors on each ticket. You find
