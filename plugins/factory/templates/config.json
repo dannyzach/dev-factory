@@ -6,12 +6,19 @@
     "setup": "true",
     "check": "true",
     "e2e": "true",
-    "screenshot": "true"
+    "screenshot": "true",
+    "preflight": "true"
   },
   "editChecks": {},
-  "alwaysEscalate": [
-    ".claude/",
-    "factory/"
-  ],
-  "maxDiffLines": 400
+  "testPaths": ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
+  "protected": [],
+  "escalateProtected": true,
+  "alwaysEscalate": [".claude/", ".github/", "factory/config.json"],
+  "flowDocs": ["docs/modules.md"],
+  "ignore": ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
+  "maxDiffLines": 400,
+  "maxSkippedTests": 0,
+  "skippedPattern": "(\\d+) skipped",
+  "merge": { "auto": true, "ci": "none", "ciTimeoutMinutes": 20, "branchPrefix": "factory/" },
+  "architect": { "specReview": "features", "systemReviewEvery": 3 }
 }

@@ -1,0 +1,371 @@
+// Tests for the factory CLI. Each test builds a small repository with a local
+// bare "GitHub" and a fake `gh`, so nothing here needs the network.
+//   node --test plugins/factory/test/
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const CLI = join(here, "..", "scripts", "cli.ts");
+const FAKE_GH = join(here, "fake-gh.mjs");
+chmodSync(FAKE_GH, 0o755);
+
+interface Sandbox {
+  dir: string;
+  work: string;
+  bare: string;
+  env: NodeJS.ProcessEnv;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+function write(rootDir: string, path: string, content: string): void {
+  mkdirSync(dirname(join(rootDir, path)), { recursive: true });
+  writeFileSync(join(rootDir, path), content);
+}
+
+// `sessionBranch` gives the shape of a cloud session: the line runs on its own
+// branch, not on the default branch.
+function sandbox(config: Record<string, unknown> = {}, sessionBranch = true): Sandbox {
+  const dir = mkdtempSync(join(tmpdir(), "factory-test-"));
+  const bare = join(dir, "acme", "shop.git");
+  mkdirSync(bare, { recursive: true });
+  git(bare, "init", "--quiet", "--bare", "-b", "main");
+  const work = join(dir, "work");
+  git(dir, "clone", "--quiet", bare, "work");
+  git(work, "config", "user.name", "test");
+  git(work, "config", "user.email", "test@example.com");
+  git(work, "checkout", "--quiet", "-b", "main");
+  write(work, ".gitignore", ".claude/worktrees/\n.factory/\n");
+  write(work, "src/app.txt", "one\ntwo\nthree\n");
+  write(work, "src/shared.txt", "shared\n");
+  write(work, "tests/test_app.txt", "test one\n");
+  write(work, "factory/config.json", JSON.stringify({
+    commands: { check: "test ! -f FAIL && (cat SKIPS 2>/dev/null || true)" },
+    protected: ["src/shared.txt", "src/new_shared.txt"],
+    ...config,
+  }));
+  git(work, "add", "-A");
+  git(work, "commit", "--quiet", "-m", "start");
+  git(work, "push", "--quiet", "-u", "origin", "main");
+  if (sessionBranch) git(work, "checkout", "--quiet", "-b", "session");
+  return { dir, work, bare, env: { ...process.env, FACTORY_GH: FAKE_GH, FAKE_GH_DIR: dir, FAKE_REMOTE: bare, FACTORY_POLL_MS: "10" } };
+}
+
+function cli(sb: Sandbox, args: string[], extra: { cwd?: string; input?: string; env?: NodeJS.ProcessEnv } = {}) {
+  const r = spawnSync(process.execPath, ["--no-warnings", CLI, ...args], { cwd: extra.cwd ?? sb.work, env: { ...sb.env, ...extra.env }, input: extra.input, encoding: "utf8" });
+  let json: any;
+  try {
+    json = JSON.parse(r.stdout);
+  } catch {
+    json = undefined;
+  }
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, json };
+}
+
+function ticketWithSpec(sb: Sandbox, title: string, front: string): string {
+  const id = cli(sb, ["add", "--title", title]).out.trim();
+  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\n${front}\n---\n\n# ${id}: ${title}\n\n## Acceptance criteria\n1. It works (check: unit test)\n\n## Needs human\nno\n`);
+  cli(sb, ["set", id, "specced"]);
+  cli(sb, ["commit-ledger", `specs for ${id}`]);
+  return id;
+}
+
+function build(sb: Sandbox, id: string, files: Record<string, string>, commit = true): { branch: string; worktree: string } {
+  const branch = `wt-${id}`;
+  const worktree = join(sb.work, ".claude", "worktrees", branch);
+  git(sb.work, "worktree", "add", "--quiet", "-b", branch, worktree);
+  for (const [path, content] of Object.entries(files)) write(worktree, path, content);
+  if (commit) {
+    git(worktree, "add", "-A");
+    git(worktree, "commit", "--quiet", "-m", `${id}: build`);
+  }
+  return { branch, worktree };
+}
+
+const SPEC = "type: feature\nfiles:\n  - src/app.txt\ntouches_protected: no\nno_test_needed: no\nline_budget: 5";
+const checksOf = (json: any) => Object.fromEntries(json.checks.map((c: any) => [c.check, c.pass]));
+
+test("gate passes a build that stays inside its spec", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const r = cli(sb, ["gate", id, worktree]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.json.pass, true);
+});
+
+test("gate ignores ledger commits and other merged work on the line", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  // The line moves on after the builder started: another ticket and a doc.
+  ticketWithSpec(sb, "Other ticket", SPEC);
+  write(sb.work, "docs/notes.md", "notes\n");
+  git(sb.work, "add", "-A");
+  git(sb.work, "commit", "--quiet", "-m", "docs");
+  assert.equal(cli(sb, ["gate", id, worktree]).json.checks.find((c: any) => c.check === "scope").pass, true);
+});
+
+test("gate fails on scope, budget, missing tests and uncommitted work", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n", "src/other.txt": "x\n", "factory/config.json": "{}" });
+  write(worktree, "src/loose.txt", "not committed\n");
+  const r = cli(sb, ["gate", id, worktree, "--no-check"]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(checksOf(r.json), { committed: false, scope: false, protected: true, line_budget: false, tests_added: false });
+  assert.match(r.json.checks.find((c: any) => c.check === "scope").detail, /factory\/config\.json.*src\/other\.txt/);
+});
+
+test("gate: a protected file fails when changed, but not when this ticket creates it", () => {
+  const sb = sandbox();
+  const front = "type: feature\nfiles:\n  - src/shared.txt\n  - src/new_shared.txt\ntouches_protected: no\nno_test_needed: yes\nline_budget: 9";
+  const a = ticketWithSpec(sb, "Create shared", front);
+  const created = build(sb, a, { "src/new_shared.txt": "new\n" });
+  assert.equal(checksOf(cli(sb, ["gate", a, created.worktree, "--no-check"]).json).protected, true);
+  const b = ticketWithSpec(sb, "Change shared", front);
+  const changed = build(sb, b, { "src/shared.txt": "changed\n" });
+  assert.equal(checksOf(cli(sb, ["gate", b, changed.worktree, "--no-check"]).json).protected, false);
+});
+
+test("gate fails when the check command skips tests", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", "type: feature\nfiles:\n  - src/app.txt\n  - SKIPS\nno_test_needed: yes\nline_budget: 9");
+  const { worktree } = build(sb, id, { SKIPS: "58 passed, 115 skipped in 2.1s\n" });
+  const check = cli(sb, ["gate", id, worktree]).json.checks.find((c: any) => c.check === "check");
+  assert.equal(check.pass, false);
+  assert.match(check.detail, /115 tests were skipped/);
+});
+
+test("spec-check finds an incomplete spec", () => {
+  const sb = sandbox();
+  const id = cli(sb, ["add", "--title", "Thin"]).out.trim();
+  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\nfiles:\n  - src/shared.txt\n---\n\n## Acceptance criteria\n1. Works\n\n## Needs human\nyes, a decision\n`);
+  const r = cli(sb, ["spec-check", id]);
+  assert.equal(r.code, 1);
+  assert.equal(r.json.needsHuman, true);
+  assert.equal(r.json.problems.length, 3, r.out); // budget, criterion without a check, protected not declared
+});
+
+test("overlap defers a ticket that shares a file or a second ticket on protected files", () => {
+  const sb = sandbox();
+  const a = ticketWithSpec(sb, "A", "files:\n  - src/app.txt\ntouches_protected: yes\nline_budget: 5");
+  const b = ticketWithSpec(sb, "B", "files:\n  - src/app.txt\nline_budget: 5");
+  const c = ticketWithSpec(sb, "C", "files:\n  - src/c.txt\nline_budget: 5");
+  const d = ticketWithSpec(sb, "D", "files:\n  - src/d/**\ntouches_protected: yes\nline_budget: 5");
+  const r = cli(sb, ["overlap", a, b, c, d]).json;
+  assert.deepEqual(r.parallel, [a, c]);
+  assert.deepEqual(r.deferred.map((x: any) => x.id), [b, d]);
+});
+
+test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.auto", () => {
+  const sb = sandbox({ alwaysEscalate: [".github/"], maxDiffLines: 3 });
+  const id = ticketWithSpec(sb, "Risky", SPEC);
+  const { branch } = build(sb, id, { ".github/workflows/ci.yml": "a\nb\nc\nd\n" });
+  git(join(sb.work, ".claude", "worktrees", branch), "rm", "--quiet", "src/shared.txt");
+  git(join(sb.work, ".claude", "worktrees", branch), "commit", "--quiet", "-m", "delete");
+  const r = cli(sb, ["escalation-check", id, branch]).json;
+  assert.equal(r.mustEscalate, true);
+  assert.equal(r.reasons.length, 4, JSON.stringify(r.reasons)); // CI path, unlisted delete, shared file, size
+
+  const quiet = sandbox({ merge: { auto: false } });
+  const id2 = ticketWithSpec(quiet, "Small", SPEC);
+  const small = build(quiet, id2, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  assert.match(cli(quiet, ["escalation-check", id2, small.branch]).json.reasons[0], /owner's approval/);
+});
+
+function approvedBuild(sb: Sandbox, files: Record<string, string>) {
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const built = build(sb, id, files);
+  cli(sb, ["set", id, "approved"]);
+  return { id, ...built };
+}
+
+test("merge: push, pull request, merge, and the line receives the result", () => {
+  const sb = sandbox();
+  const { id, branch } = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  const r = cli(sb, ["merge", id, branch]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.json.result, "merged");
+  assert.match(git(sb.bare, "show", "main:src/app.txt"), /four/);
+  assert.match(readFileSync(join(sb.work, "src/app.txt"), "utf8"), /four/);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8"), /status: merged/);
+  assert.equal(git(sb.work, "status", "--porcelain"), "");
+  assert.equal(JSON.parse(readFileSync(join(sb.work, `factory/runs/${id}.json`), "utf8")).outcome, "merged");
+});
+
+test("merge refuses a ticket that is not approved", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { branch } = build(sb, id, { "src/app.txt": "x\n" });
+  assert.equal(cli(sb, ["merge", id, branch]).code, 1);
+  assert.doesNotMatch(git(sb.bare, "branch", "--list"), /factory/);
+});
+
+function moveMain(sb: Sandbox, files: Record<string, string>): void {
+  const other = join(sb.dir, `other-${Date.now()}`);
+  git(sb.dir, "clone", "--quiet", sb.bare, other);
+  git(other, "config", "user.name", "other");
+  git(other, "config", "user.email", "other@example.com");
+  for (const [path, content] of Object.entries(files)) write(other, path, content);
+  git(other, "add", "-A");
+  git(other, "commit", "--quiet", "-m", "someone else");
+  git(other, "push", "--quiet", "origin", "main");
+}
+
+test("merge: two tickets in a row, the second one receives the first", () => {
+  const sb = sandbox();
+  const a = approvedBuild(sb, { "src/a.txt": "a\n" });
+  const b = approvedBuild(sb, { "src/b.txt": "b\n" });
+  assert.equal(cli(sb, ["merge", a.id, a.branch]).code, 0);
+  const r = cli(sb, ["merge", b.id, b.branch]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(git(sb.bare, "show", "main:src/a.txt"), "a");
+  assert.equal(git(sb.bare, "show", "main:src/b.txt"), "b");
+});
+
+test("merge: a conflict with the default branch gives exit code 3 and merges nothing", () => {
+  const sb = sandbox();
+  const { id, branch } = approvedBuild(sb, { "src/app.txt": "mine\n" });
+  moveMain(sb, { "src/app.txt": "theirs\n" });
+  const r = cli(sb, ["merge", id, branch]);
+  assert.equal(r.code, 3, r.out);
+  assert.equal(git(sb.bare, "show", "main:src/app.txt"), "theirs");
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8"), /status: approved/);
+});
+
+test("merge: checks run again when the default branch moved, and a failure gives exit code 4", () => {
+  const sb = sandbox();
+  const { id, branch } = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  moveMain(sb, { FAIL: "the two changes do not work together\n" });
+  const r = cli(sb, ["merge", id, branch]);
+  assert.equal(r.code, 4, r.out);
+  assert.doesNotMatch(git(sb.bare, "show", "main:src/app.txt"), /four/);
+});
+
+test("merge with required CI: failing CI is exit 4, no CI is exit 5, green CI merges", () => {
+  const ci = (runs: unknown) => ({ env: { FAKE_CI: JSON.stringify(runs) } });
+  let sb = sandbox({ merge: { ci: "required", ciTimeoutMinutes: 0.001 } });
+  let t = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  assert.equal(cli(sb, ["merge", t.id, t.branch], ci([{ name: "tests", status: "completed", conclusion: "failure" }])).code, 4);
+  assert.equal(cli(sb, ["merge", t.id, t.branch], ci([{ name: "tests", status: "in_progress", conclusion: null }])).code, 5);
+  const ok = cli(sb, ["merge", t.id, t.branch], ci([{ name: "tests", status: "completed", conclusion: "success" }]));
+  assert.equal(ok.code, 0, ok.out);
+  assert.equal(JSON.parse(readFileSync(join(sb.dir, "gh-state.json"), "utf8")).pulls.length, 1, "one pull request is used again, not three");
+});
+
+test("close sends the ledger to the default branch, from a session branch and from main", () => {
+  for (const sessionBranch of [true, false]) {
+    const sb = sandbox({}, sessionBranch);
+    const id = ticketWithSpec(sb, "Waiting", SPEC);
+    cli(sb, ["set", id, "needs-human", "the owner must decide"]);
+    const r = cli(sb, ["close"]);
+    assert.equal(r.code, 0, r.out);
+    assert.match(git(sb.bare, "show", `main:factory/tickets/${id}.md`), /needs-human/);
+    assert.equal(cli(sb, ["close"]).json.result, "nothing-to-send");
+  }
+});
+
+test("close does not merge when the branch holds product code", () => {
+  const sb = sandbox();
+  write(sb.work, "src/app.txt", "edited by hand\n");
+  git(sb.work, "commit", "--quiet", "-am", "hand edit");
+  ticketWithSpec(sb, "Waiting", SPEC);
+  const r = cli(sb, ["close"]);
+  assert.equal(r.code, 5);
+  assert.equal(r.json.result, "pushed-not-merged");
+  assert.equal(git(sb.bare, "show", "main:src/app.txt"), "one\ntwo\nthree");
+});
+
+test("preflight brings in the default branch and reports problems", () => {
+  const sb = sandbox();
+  moveMain(sb, { "src/late.txt": "late\n" });
+  const ok = cli(sb, ["preflight"]);
+  assert.equal(ok.code, 0, ok.out);
+  assert.ok(existsSync(join(sb.work, "src/late.txt")));
+  write(sb.work, "src/app.txt", "dirty\n");
+  assert.match(cli(sb, ["preflight"]).json.problems[0], /uncommitted/);
+});
+
+test("builder stop hook blocks a failing gate, then lets go after three attempts", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n" }); // no test added
+  const input = JSON.stringify({ last_assistant_message: `TICKET: ${id}\nWORKTREE: ${worktree}\nBRANCH: wt-${id}`, cwd: worktree });
+  const hook = () => cli(sb, ["hook", "builder-stop"], { input, env: { CLAUDE_PROJECT_DIR: sb.work } });
+  for (let i = 1; i <= 3; i++) {
+    const r = hook();
+    assert.equal(r.json.decision, "block", r.out);
+    assert.match(r.json.reason, new RegExp(`attempt ${i} of 3[\\s\\S]*tests_added`));
+  }
+  assert.equal(hook().out.trim(), "");
+  write(worktree, "tests/test_app.txt", "test one\ntest four\n");
+  git(worktree, "commit", "--quiet", "-am", "test");
+  assert.equal(hook().out.trim(), "");
+});
+
+test("edit hook runs the check for the edited file type only", () => {
+  const sb = sandbox({ editChecks: { "*.txt": "! grep -q BAD {file}" } });
+  write(sb.work, "src/app.txt", "BAD\n");
+  write(sb.work, "src/app.py", "BAD\n");
+  const hook = (file: string) => cli(sb, ["hook", "edit"], { input: JSON.stringify({ tool_input: { file_path: join(sb.work, file) } }) });
+  assert.equal(hook("src/app.txt").code, 2);
+  assert.equal(hook("src/app.py").code, 0);
+});
+
+test("report counts builds, grade fails and escalations", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  cli(sb, ["log", id, "build", '{"round":1}']);
+  cli(sb, ["log", id, "grade", '{"grader":"robustness","verdict":"FAIL"}']);
+  cli(sb, ["log", id, "build", '{"round":2}']);
+  cli(sb, ["set", id, "needs-human", "failed grading twice"]);
+  const r = cli(sb, ["report", "--json"]).json;
+  assert.equal(r.tickets[0].builds, 2);
+  assert.deepEqual(r.summary.gradeFailsByGrader, { robustness: 1 });
+  assert.deepEqual(r.summary.escalationReasons, [`${id}: failed grading twice`]);
+});
+
+test("answer puts a stopped ticket back in the queue and numbers the decision", () => {
+  const sb = sandbox();
+  const id = cli(sb, ["add", "--title", "Unclear"]).out.trim();
+  cli(sb, ["set", id, "needs-human", "which currency?"]);
+  cli(sb, ["decide", "an earlier decision"]);
+  assert.match(cli(sb, ["answer", id, "Use shekels"]).out, /D-002/);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8"), /status: ready[\s\S]*Owner decision \(D-002\)[\s\S]*Use shekels/);
+  assert.equal(cli(sb, ["next"]).json[0].id, id);
+});
+
+test("review-due counts merged tickets since the last system review", () => {
+  const sb = sandbox({ architect: { systemReviewEvery: 1 } });
+  assert.equal(cli(sb, ["review-due"]).json.due, false);
+  const t = approvedBuild(sb, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  cli(sb, ["merge", t.id, t.branch]);
+  assert.equal(cli(sb, ["review-due"]).json.due, true);
+  cli(sb, ["review-done"]);
+  assert.equal(cli(sb, ["review-due"]).json.due, false);
+});
+
+test("preflight works in a single-branch clone that does not track the default branch", () => {
+  const sb = sandbox();
+  git(sb.work, "push", "--quiet", "origin", "session");
+  const clone = join(sb.dir, "cloud");
+  git(sb.dir, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", "session", `file://${sb.bare}`, clone);
+  moveMain(sb, { "src/late.txt": "late\n" });
+  const r = cli(sb, ["preflight"], { cwd: clone });
+  assert.equal(r.code, 0, r.out);
+});
+
+test("escalation-check sends a change to a shared (protected) file to the owner", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Change shared", "files:\n  - src/shared.txt\ntouches_protected: yes\nno_test_needed: yes\nline_budget: 5");
+  const { branch } = build(sb, id, { "src/shared.txt": "changed\n", "src/new_shared.txt": "new\n" });
+  assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the shared file src/shared.txt"]);
+});

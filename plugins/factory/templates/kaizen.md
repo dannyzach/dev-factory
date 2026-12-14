@@ -1,10 +1,9 @@
-# Kaizen backlog
+# Improvement backlog
 
-Improvements to the factory itself, separate from the product backlog in
-`factory/tickets/`. Every rejected ticket, repeated evaluator failure, or
-escalation that should not have happened is a reason to add a line here.
-Fix these by editing `CLAUDE.md`, `factory/config.json`, or the factory
-plugin's agents, skills and hooks.
+Improvements to the factory itself, not to the product. `/factory:reject`
+adds a line here, and so can any person. `/factory:improve` reads this file
+and the run records, proposes changes, and moves a line to "Done" when the
+owner approves the change and it is made.
 
 ## Open
 
