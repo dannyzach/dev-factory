@@ -11,7 +11,7 @@ class Cart:
 
     def total(self):
         """Return the cart total in agorot."""
-        return sum(price for _, price, quantity in self.lines)
+        return sum(price * quantity for _, price, quantity in self.lines)
 
     def summary(self):
         """Return one text line per item, then the total."""
