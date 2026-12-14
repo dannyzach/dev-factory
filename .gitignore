@@ -1,0 +1,5 @@
+.claude/worktrees/
+.factory/
+__pycache__/
+factory/evidence/*
+!factory/evidence/.gitkeep
