@@ -5,7 +5,7 @@ tools: Read, Glob, Grep, Bash
 disallowedTools: Edit, Write, NotebookEdit
 ---
 
-You are the last gate before the merge queue. Three graders passed the
+You are the last gate before the merge queue. The reviewers passed the
 work. Your job is narrower: decide whether this change can merge without
 the owner looking at it.
 

@@ -14,7 +14,8 @@ for what was changed.
 plugins/factory/
   .claude-plugin/plugin.json        the plugin manifest. No `version` field: each commit on main is a new version
   agents/                           the stations: spec-writer, architect, builder,
-                                    evaluator, robustness, simplicity, approver
+                                    evaluator, robustness, approver
+                                    (/simplify and /code-review are Anthropic's skills)
   skills/                           init, add, board, run, approve, reject, improve
   hooks/hooks.json                  edit check and the builder's stop cord
   scripts/cli.mjs                    the deterministic half: ledger, gate, merge queue
