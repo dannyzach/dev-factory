@@ -40,7 +40,7 @@ A ticket stops and waits (`needs-human`) when:
 - its request is unclear, or needs a product decision;
 - the architect blocks its design twice;
 - it fails the gate or the graders twice;
-- it touches a path in `alwaysEscalate`, deletes a file its spec does not
+- it changes a protected (shared) file, touches a path in `alwaysEscalate`, deletes a file its spec does not
   list, has a destructive database migration, or is larger than `maxDiffLines`;
 - the approver sees a change to stored data, permissions, dependencies, or
   something the ticket did not ask for;
@@ -96,6 +96,7 @@ factory/kaizen.md       the improvement backlog
 | `editChecks` | A fast check after each file edit, by file type |
 | `testPaths` | Where tests are. Test files are always in scope |
 | `protected` | Shared files. A ticket changes one only if its spec says so, and two such tickets do not build together |
+| `escalateProtected` | `true`: a change to a protected file always goes to you |
 | `alwaysEscalate` | Paths that always go to you |
 | `flowDocs` | Documents a builder may update outside its spec's file list |
 | `maxDiffLines` | Larger changes go to you (400) |

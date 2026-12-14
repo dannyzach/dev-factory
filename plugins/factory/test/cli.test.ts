@@ -173,7 +173,7 @@ test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.
   git(join(sb.work, ".claude", "worktrees", branch), "commit", "--quiet", "-m", "delete");
   const r = cli(sb, ["escalation-check", id, branch]).json;
   assert.equal(r.mustEscalate, true);
-  assert.equal(r.reasons.length, 3, JSON.stringify(r.reasons));
+  assert.equal(r.reasons.length, 4, JSON.stringify(r.reasons)); // CI path, unlisted delete, shared file, size
 
   const quiet = sandbox({ merge: { auto: false } });
   const id2 = ticketWithSpec(quiet, "Small", SPEC);
@@ -361,4 +361,11 @@ test("preflight works in a single-branch clone that does not track the default b
   moveMain(sb, { "src/late.txt": "late\n" });
   const r = cli(sb, ["preflight"], { cwd: clone });
   assert.equal(r.code, 0, r.out);
+});
+
+test("escalation-check sends a change to a shared (protected) file to the owner", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Change shared", "files:\n  - src/shared.txt\ntouches_protected: yes\nno_test_needed: yes\nline_budget: 5");
+  const { branch } = build(sb, id, { "src/shared.txt": "changed\n", "src/new_shared.txt": "new\n" });
+  assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the shared file src/shared.txt"]);
 });

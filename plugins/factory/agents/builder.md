@@ -13,6 +13,9 @@ enough: a script and three independent graders do that after you.
 ## Steps
 
 1. Print your location: `git rev-parse --show-toplevel` and `git branch --show-current`.
+   If the task has a `BASE: <commit>` line and `git merge-base --is-ancestor <commit> HEAD`
+   fails, your worktree started from the wrong place: run
+   `git checkout -B "$(git branch --show-current)" <commit>` before any other work.
 2. If the task contains `CONTINUE FROM: <branch>`, run `git merge --no-edit <branch>`
    first, so you start from the earlier round's work. If the merge conflicts,
    resolve it so that both sides' intent stays, then commit.

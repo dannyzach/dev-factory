@@ -12,6 +12,7 @@
   "editChecks": {},
   "testPaths": ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
   "protected": [],
+  "escalateProtected": true,
   "alwaysEscalate": [".claude/", ".github/", "factory/config.json"],
   "flowDocs": ["docs/modules.md"],
   "ignore": ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],

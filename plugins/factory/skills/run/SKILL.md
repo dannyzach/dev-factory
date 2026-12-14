@@ -72,6 +72,7 @@ Run `factory set <id> building` for each ticket, then launch one
 
 ```
 Ticket: <id> <title>
+BASE: <output of `git rev-parse HEAD` in the repository root, now>
 Spec (factory/specs/<id>.md):
 <the full spec text>
 <if this is a rework round>

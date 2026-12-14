@@ -44,6 +44,7 @@ const DEFAULTS = {
   editChecks: {} as Record<string, string>,
   testPaths: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
   protected: [] as string[],
+  escalateProtected: true,
   alwaysEscalate: [".claude/", ".github/", "factory/config.json"],
   ignore: ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
   flowDocs: [] as string[],
@@ -659,6 +660,7 @@ function escalationCheck(id: string, branch: string): void {
     const [kind, path] = row.split("\t");
     if (kind.startsWith("D") && !(spec && matches(path, spec.files))) reasons.push(`deletes ${path}, which the spec does not list`);
     if (matches(path, cfg.alwaysEscalate)) reasons.push(`touches ${path}, which always goes to the owner`);
+    if (cfg.escalateProtected && !kind.startsWith("A") && matches(path, cfg.protected)) reasons.push(`changes the shared file ${path}`);
     if (cfg.migrations && path.startsWith(cfg.migrations.path)) {
       if (!kind.startsWith("A")) reasons.push(`edits existing migration ${path}`);
       else {
@@ -900,6 +902,8 @@ function hookBuilderStop(): void {
   const counter = join(worktree, ".factory", "gate-blocks");
   const blocks = existsSync(counter) ? Number(readFileSync(counter, "utf8")) || 0 : 0;
   const result = gateChecks(mainRoot, worktree, id, true);
+  mkdirSync(dirname(counter), { recursive: true });
+  writeFileSync(join(worktree, ".factory", "last-gate.json"), JSON.stringify({ at: now(), ...result }, null, 1));
   if (result.pass || blocks >= MAX_BLOCKS) return rmSync(counter, { force: true });
 
   mkdirSync(dirname(counter), { recursive: true });
