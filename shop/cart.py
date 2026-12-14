@@ -15,6 +15,6 @@ class Cart:
 
     def summary(self):
         """Return one text line per item, then the total."""
-        rows = [f"{name} x{quantity}" for name, _, quantity in self.lines]
+        rows = [f"{name} x{quantity} {format_price(price * quantity)}" for name, price, quantity in self.lines]
         rows.append("Total: " + format_price(self.total()))
         return "\n".join(rows)

@@ -1,0 +1,19 @@
+{
+  "ticket": "T-004",
+  "title": "Format prices with a currency sign",
+  "startedAt": "2026-12-14T07:18:50.352Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:18:50.352Z",
+      "stage": "architect",
+      "verdict": "PASS",
+      "notes": "extends format_price in place, default keeps output"
+    },
+    {
+      "at": "2026-12-14T07:18:50.466Z",
+      "stage": "status",
+      "from": "ready",
+      "to": "specced"
+    }
+  ]
+}
