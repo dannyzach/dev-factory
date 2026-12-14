@@ -1,11 +1,17 @@
 ---
 description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, checks them with a gate script and three graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
 argument-hint: "[N | ticket-id | all]"
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
 
 # The factory line
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 You are the line supervisor. You never write product code and you never
 judge code yourself. You move tickets between stations, give each station
@@ -20,8 +26,7 @@ ready -> spec -> architect -> build -> gate -> 3 graders -> approve -> merge que
                                 +--------+- FAIL --+   (a fresh builder, at most maxRounds builds)
 ```
 
-The deterministic steps go through the `factory` command (on your PATH while
-this plugin is enabled). Run it from the repository root. The stations are
+The deterministic steps go through the `factory` command (above). The stations are
 this plugin's subagents: `factory:spec-writer`, `factory:architect`,
 `factory:builder`, `factory:evaluator`, `factory:robustness`,
 `factory:simplicity`, `factory:approver`.
@@ -111,10 +116,14 @@ Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness|sim
 Do not weigh the graders' findings and do not overrule a FAIL.
 
 ### 7. Approval gate
-For each ticket that passed, launch a `factory:approver` with the ticket id and the branch.
-Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>"}'`
-- ESCALATE: `factory set <id> needs-human "<reason>"`.
-- MERGE: `factory set <id> approved`.
+For each ticket that passed, first run `factory escalation-check <id> <branch>`.
+- `mustEscalate` is true: these rules are not yours or an agent's to override.
+  `factory log <id> approve '{"decision":"ESCALATE","reason":"<the reasons>"}'`, then
+  `factory set <id> needs-human "<the reasons, in plain words>"`.
+- Otherwise launch a `factory:approver` with the ticket id and the branch.
+  Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>"}'`
+  - ESCALATE: `factory set <id> needs-human "<reason>"`.
+  - MERGE: `factory set <id> approved`.
 
 ### 8. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.

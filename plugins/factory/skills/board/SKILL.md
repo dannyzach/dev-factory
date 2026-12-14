@@ -1,8 +1,14 @@
 ---
 description: Shows the factory board (each ticket by status) and the yield report.
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 Run `factory board` and `factory report` from the repository root and show
 both. For each ticket in NEEDS-HUMAN, add one plain line with the reason from

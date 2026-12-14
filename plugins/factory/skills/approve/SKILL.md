@@ -1,11 +1,17 @@
 ---
 description: The owner accepts a factory ticket that waits for them, or answers its question. A built ticket goes through the merge queue. A ticket that stopped with a question goes back to the queue with the answer.
 argument-hint: "<ticket-id> [answer]"
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
 
 # Approve $ARGUMENTS
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 The first word is the ticket id. The rest, if present, is the owner's answer
 to the ticket's question. Run `factory` from the repository root.

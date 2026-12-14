@@ -1,8 +1,10 @@
 // The factory's deterministic half. Agents decide; this script records,
 // selects, checks and merges, so those steps behave the same on every run.
 //
-//   factory <command> [args]        (inside Claude Code, from the plugin's bin/)
-//   node scripts/cli.ts <command>   (anywhere else; run it from your repository)
+//   node scripts/cli.ts <command> [args]     run it from the repository the factory works on
+//
+// The skills call it as: node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>.
+// There is no bin/ launcher: claude.ai rejects plugins with a top-level bin/ folder.
 //
 // Commands
 //   preflight                       check that the line can run; bring in the latest default branch

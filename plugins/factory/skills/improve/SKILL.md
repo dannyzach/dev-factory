@@ -1,11 +1,17 @@
 ---
 description: The process engineer. Reads the factory's run records and improvement backlog, finds what repeats (rework, false alarms, escalations that were not needed, defects that escaped), and proposes changes to the factory. The owner approves each change before it is made.
 argument-hint: "[what to look at]"
-allowed-tools: Bash(factory *)
+allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
 
 # Improve the factory
+
+## The `factory` command
+
+In this text, `factory <command>` means: run
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+from the repository root. Type the full line each time.
 
 A factory that does not learn repeats its errors on each ticket. You find
 the errors that repeat and propose the smallest change that stops each one.
