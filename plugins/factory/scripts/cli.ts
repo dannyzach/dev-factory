@@ -1,55 +1,60 @@
 // The factory's deterministic half. Agents decide; this script records,
-// selects, and merges, so those steps behave the same on every run.
+// selects, checks and merges, so those steps behave the same on every run.
 //
 //   factory <command> [args]        (inside Claude Code, from the plugin's bin/)
 //   node scripts/cli.ts <command>   (anywhere else; run it from your repository)
 //
 // Commands
-//   preflight                       check the main checkout is ready to run the line
+//   preflight                       check that the line can run; bring in the latest default branch
 //   board                           show every ticket grouped by status
 //   next [n]                        JSON list of up to n tickets ready to start
 //   show <id>                       print a ticket, its spec, and its run record
 //   set <id> <status> [note]        move a ticket to a new status
-//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>]
+//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>] [--priority <n>] [--depends <ids>]
 //   log <id> <stage> [json]         append an event to the ticket's run record
-//   escalation-check <branch>       hard rules the approver must respect (JSON)
-//   merge <id> <branch>             merge one approved branch (the merge queue)
+//   decide <text>                   record a numbered decision in factory/decisions.md
+//   answer <id> <text>              the owner's answer to a stopped ticket; it becomes ready again
+//   review-due | review-done        is the architect's system review due; record that it ran
+//   spec-check <id>                 is the spec complete enough to build? (JSON)
+//   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
+//   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
+//   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
+//   merge <id> <branch>             the merge queue: push, pull request, CI, merge
+//   close                           send the ledger (factory/) to the default branch
 //   commit-ledger [message]         commit changes under factory/
-//   report                          yield, rework and escalation numbers
+//   report [--json]                 yield, rework and escalation numbers
+//   hook edit | hook builder-stop   called by the plugin's hooks, not by people
 //
-import { execFileSync, execSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-const ROOT = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-const FACTORY = join(ROOT, "factory");
-const TICKETS = join(FACTORY, "tickets");
-const SPECS = join(FACTORY, "specs");
-const RUNS = join(FACTORY, "runs");
+// ---------- types and defaults ----------
 
-const STATUSES = [
-  "ready",
-  "specced",
-  "building",
-  "reviewing",
-  "approved",
-  "needs-human",
-  "merged",
-  "rejected",
-] as const;
+const STATUSES = ["ready", "specced", "building", "reviewing", "approved", "needs-human", "merged", "rejected"] as const;
 type Status = (typeof STATUSES)[number];
 const TERMINAL: Status[] = ["merged", "rejected"];
 
-interface Config {
-  defaultBranch: string;
-  maxParallel: number;
-  maxRounds: number;
-  commands: { setup: string; check: string; e2e: string; screenshot: string };
-  alwaysEscalate: string[];
-  maxDiffLines: number;
-  migrations?: { path: string; destructive: string };
-}
+const DEFAULTS = {
+  defaultBranch: "main",
+  maxParallel: 3,
+  maxRounds: 2,
+  commands: { setup: "true", check: "true", e2e: "true", screenshot: "true", preflight: "true" },
+  editChecks: {} as Record<string, string>,
+  testPaths: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
+  protected: [] as string[],
+  alwaysEscalate: [".claude/", ".github/", "factory/config.json"],
+  ignore: ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
+  flowDocs: [] as string[],
+  maxDiffLines: 400,
+  maxSkippedTests: 0,
+  skippedPattern: "(\\d+) skipped",
+  merge: { auto: true, ci: "none" as "none" | "required", ciTimeoutMinutes: 20, branchPrefix: "factory/" },
+  architect: { specReview: "features" as "features" | "always" | "never", systemReviewEvery: 3 },
+  migrations: undefined as { path: string; destructive: string } | undefined,
+};
+type Config = typeof DEFAULTS;
 
 interface Ticket {
   id: string;
@@ -78,17 +83,113 @@ interface RunRecord {
   events: RunEvent[];
 }
 
-const CONFIG_PATH = join(FACTORY, "config.json");
-if (!existsSync(CONFIG_PATH)) {
-  console.error(`factory: ${CONFIG_PATH} not found. Run /factory:init in this repository first.`);
-  process.exit(1);
+interface Spec {
+  type: string;
+  files: string[];
+  touches_protected: boolean;
+  no_test_needed: boolean;
+  line_budget: number | undefined;
+  text: string;
 }
-const config = JSON.parse(readFileSync(CONFIG_PATH, "utf8")) as Config;
+
+interface Check {
+  check: string;
+  pass: boolean;
+  detail: string;
+}
+
+// ---------- small tools ----------
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function fail(message: string, code = 1): never {
+  console.error(`factory: ${message}`);
+  process.exit(code);
+}
+
+function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function run(cmd: string, args: string[], cwd: string): { ok: boolean; out: string } {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd() };
+}
+
+// Runs one of the project's own commands (from factory/config.json) in a shell.
+function shell(command: string, cwd: string): { ok: boolean; out: string } {
+  const sh = process.env.FACTORY_SHELL ?? (process.platform === "win32" ? "bash" : "/bin/sh");
+  return run(sh, ["-c", command], cwd);
+}
+
+function gitIn(cwd: string, args: string[], allowFail = false): { ok: boolean; out: string } {
+  const r = run("git", args, cwd);
+  if (!r.ok && !allowFail) fail(`git ${args.join(" ")} failed in ${cwd}:\n${r.out}`);
+  return r;
+}
+
+let rootCache: string | undefined;
+function root(): string {
+  if (!rootCache) {
+    const r = run("git", ["rev-parse", "--show-toplevel"], process.cwd());
+    if (!r.ok) fail("not inside a git repository");
+    rootCache = r.out.trim();
+  }
+  return rootCache;
+}
+
+function git(args: string[], allowFail = false): { ok: boolean; out: string } {
+  return gitIn(root(), args, allowFail);
+}
+
+function loadConfig(dir: string): Config {
+  const path = join(dir, "factory", "config.json");
+  if (!existsSync(path)) fail(`${path} not found. Run /factory:init in this repository first.`);
+  const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<Config>;
+  return {
+    ...DEFAULTS,
+    ...raw,
+    commands: { ...DEFAULTS.commands, ...raw.commands },
+    merge: { ...DEFAULTS.merge, ...raw.merge },
+    architect: { ...DEFAULTS.architect, ...raw.architect },
+  };
+}
+
+let configCache: Config | undefined;
+function config(): Config {
+  configCache ??= loadConfig(root());
+  return configCache;
+}
+
+// A path glob: '**' is any number of folders, '*' is one name part. A pattern
+// that ends with '/' matches everything under that folder.
+function globToRegex(glob: string): RegExp {
+  if (glob.endsWith("/")) glob += "**";
+  let out = "";
+  for (let i = 0; i < glob.length; ) {
+    if (glob.startsWith("**/", i)) (out += "(?:.*/)?"), (i += 3);
+    else if (glob.startsWith("**", i)) (out += ".*"), (i += 2);
+    else if (glob[i] === "*") (out += "[^/]*"), (i += 1);
+    else (out += glob[i].replace(/[.+?^${}()|[\]\\]/g, "\\$&")), (i += 1);
+  }
+  return new RegExp(`^${out}$`);
+}
+
+function matches(path: string, globs: string[]): boolean {
+  return globs.some((g) => globToRegex(g).test(path));
+}
 
 // ---------- tickets ----------
 
+function paths() {
+  const f = join(root(), "factory");
+  return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs") };
+}
+
 function parseTicket(file: string): Ticket {
-  const raw = readFileSync(file, "utf8");
+  const raw = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
   const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!match) throw new Error(`${file} has no frontmatter`);
   const fields: Record<string, string> = {};
@@ -127,10 +228,11 @@ function writeTicket(t: Ticket): void {
 }
 
 function allTickets(): Ticket[] {
-  if (!existsSync(TICKETS)) return [];
-  return readdirSync(TICKETS)
+  const dir = paths().tickets;
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
     .filter((f) => f.endsWith(".md"))
-    .map((f) => parseTicket(join(TICKETS, f)))
+    .map((f) => parseTicket(join(dir, f)))
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -140,10 +242,91 @@ function getTicket(id: string): Ticket {
   return t;
 }
 
+// ---------- specs ----------
+
+// Reads the block between the first two '---' lines: 'key: value' and '- item' lists.
+function readSpec(mainRoot: string, id: string): Spec | undefined {
+  const file = join(mainRoot, "factory", "specs", `${id}.md`);
+  if (!existsSync(file)) return undefined;
+  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const block = text.match(/^---\n([\s\S]*?)\n---/);
+  const data: Record<string, string | string[]> = {};
+  let key = "";
+  for (const line of (block?.[1] ?? "").split("\n")) {
+    const item = line.match(/^\s+-\s+(.*)$/);
+    const pair = line.match(/^([A-Za-z_]+):\s*(.*)$/);
+    if (item && key) {
+      if (!Array.isArray(data[key])) data[key] = [];
+      (data[key] as string[]).push(item[1].replace(/\s+#.*$/, "").trim().replace(/^["'`]|["'`]$/g, ""));
+    } else if (pair) {
+      key = pair[1];
+      data[key] = pair[2].replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+    }
+  }
+  const yes = (v: unknown) => String(v ?? "no").toLowerCase() === "yes";
+  const budget = Number(String(data.line_budget ?? "").replace("+", ""));
+  return {
+    type: String(data.type || "feature"),
+    files: Array.isArray(data.files) ? data.files : [],
+    touches_protected: yes(data.touches_protected),
+    no_test_needed: yes(data.no_test_needed),
+    line_budget: data.line_budget !== undefined && data.line_budget !== "" && Number.isFinite(budget) ? budget : undefined,
+    text,
+  };
+}
+
+function specCheck(id: string): void {
+  const spec = readSpec(root(), id);
+  const problems: string[] = [];
+  if (!spec) {
+    problems.push(`factory/specs/${id}.md does not exist`);
+  } else {
+    if (!spec.files.length) problems.push("the 'files' list is empty");
+    if (spec.line_budget === undefined) problems.push("'line_budget' is missing or not a number");
+    const section = spec.text.match(/## Acceptance criteria\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? "";
+    const criteria = section.split("\n").filter((l) => /^\d+\.\s/.test(l));
+    if (criteria.length < 1 || criteria.length > 6) problems.push(`${criteria.length} acceptance criteria (need 1 to 6)`);
+    const unchecked = criteria.filter((l) => !/\(check:/i.test(l)).length;
+    if (unchecked) problems.push(`${unchecked} criteria do not say how they are checked: add (check: ...)`);
+    if (!/## Needs human\n+\s*(no|yes)/i.test(spec.text)) problems.push("the 'Needs human' section must start with no or yes");
+    const hit = spec.files.filter((f) => matches(f, config().protected));
+    if (hit.length && !spec.touches_protected)
+      problems.push(`lists protected files but touches_protected is not yes: ${hit.join(", ")}`);
+  }
+  const needsHuman = /## Needs human\n+\s*yes/i.test(spec?.text ?? "");
+  console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, problems }, null, 2));
+  process.exit(problems.length ? 1 : 0);
+}
+
+// Tickets can build at the same time when no file is on two 'files' lists and
+// at most one of them changes protected (shared) files.
+function overlap(ids: string[]): void {
+  const parallel: string[] = [];
+  const deferred: { id: string; reason: string }[] = [];
+  const taken: { id: string; spec: Spec }[] = [];
+  for (const id of ids) {
+    const spec = readSpec(root(), id);
+    if (!spec) {
+      deferred.push({ id, reason: "no spec" });
+      continue;
+    }
+    let reason = "";
+    for (const other of taken) {
+      const shared = spec.files.filter((f) => matches(f, other.spec.files) || other.spec.files.some((o) => matches(o, [f])));
+      if (shared.length) reason = `shares ${shared.join(", ")} with ${other.id}`;
+      else if (spec.touches_protected && other.spec.touches_protected) reason = `${other.id} also changes protected files`;
+      if (reason) break;
+    }
+    if (reason) deferred.push({ id, reason });
+    else (parallel.push(id), taken.push({ id, spec }));
+  }
+  console.log(JSON.stringify({ parallel, deferred }, null, 2));
+}
+
 // ---------- run records ----------
 
 function runPath(id: string): string {
-  return join(RUNS, `${id}.json`);
+  return join(paths().runs, `${id}.json`);
 }
 
 function readRun(t: Ticket): RunRecord {
@@ -153,27 +336,20 @@ function readRun(t: Ticket): RunRecord {
 }
 
 function appendEvent(t: Ticket, stage: string, data: Record<string, unknown> = {}): void {
-  const run = readRun(t);
-  run.events.push({ at: now(), stage, ...data });
-  if (TERMINAL.includes(t.status) || stage === "needs-human") {
-    run.outcome = t.status === "merged" || t.status === "rejected" ? t.status : "needs-human";
-    run.finishedAt = now();
+  const record = readRun(t);
+  record.events.push({ at: now(), stage, ...data });
+  if (TERMINAL.includes(t.status) || t.status === "needs-human") {
+    record.outcome = t.status;
+    record.finishedAt = now();
+  } else {
+    delete record.outcome;
+    delete record.finishedAt;
   }
-  writeFileSync(runPath(t.id), `${JSON.stringify(run, null, 2)}\n`);
+  mkdirSync(paths().runs, { recursive: true });
+  writeFileSync(runPath(t.id), `${JSON.stringify(record, null, 2)}\n`);
 }
 
-// ---------- git helpers ----------
-
-function git(args: string[], opts: { allowFail?: boolean } = {}): { ok: boolean; out: string } {
-  try {
-    const out = execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    return { ok: true, out: out.trimEnd() };
-  } catch (err) {
-    if (!opts.allowFail) throw err;
-    const e = err as { stdout?: string; stderr?: string };
-    return { ok: false, out: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
-  }
-}
+// ---------- git and GitHub helpers ----------
 
 function dirtyOutsideFactory(): string[] {
   const lines = git(["status", "--porcelain"]).out.split("\n").filter(Boolean);
@@ -182,29 +358,95 @@ function dirtyOutsideFactory(): string[] {
 
 function commitLedger(message: string): boolean {
   git(["add", "factory"]);
-  const staged = git(["diff", "--cached", "--quiet"], { allowFail: true });
-  if (staged.ok) return false;
-  git(["commit", "-m", message, "--no-verify"]);
+  if (git(["diff", "--cached", "--quiet", "--", "factory"], true).ok) return false;
+  git(["commit", "-m", message, "--no-verify", "--", "factory"]);
   return true;
 }
 
-// ---------- commands ----------
+function repoSlug(): string {
+  const url = git(["remote", "get-url", "origin"], true).out.trim();
+  const m = url.match(/([^/:]+)\/([^/]+?)(?:\.git)?\/?$/);
+  if (!m) fail(`cannot read owner/repository from the origin address '${url}'`);
+  return `${m[1]}/${m[2]}`;
+}
+
+// GitHub through `gh api` (REST only), the one route that works both on a
+// person's computer and in a Claude Code cloud session.
+function gh(args: string[]): { ok: boolean; out: string; json: any } {
+  const r = run(process.env.FACTORY_GH ?? "gh", ["api", ...args], root());
+  let json: any;
+  try {
+    json = JSON.parse(r.out);
+  } catch {
+    json = undefined;
+  }
+  return { ...r, json };
+}
+
+function fetchDefault(): string {
+  const branch = config().defaultBranch;
+  const r = git(["fetch", "--quiet", "origin", branch], true);
+  if (!r.ok) fail(`cannot fetch '${branch}' from origin:\n${r.out}`);
+  return `origin/${branch}`;
+}
+
+// Brings the latest default branch into the checkout the line runs in.
+function syncLine(): { ok: boolean; detail: string } {
+  const ref = fetchDefault();
+  const r = git(["merge", "--no-edit", ref], true);
+  if (!r.ok) git(["merge", "--abort"], true);
+  return { ok: r.ok, detail: r.out.split("\n").slice(-3).join("\n") };
+}
+
+function worktreeOf(branch: string): string | undefined {
+  const blocks = git(["worktree", "list", "--porcelain"]).out.split("\n\n");
+  for (const b of blocks) {
+    if (b.split("\n").includes(`branch refs/heads/${branch}`)) return b.match(/^worktree (.+)$/m)?.[1];
+  }
+  return undefined;
+}
+
+// Runs the project's check command and fails it when tests were skipped: a
+// suite that skips its tests (no database, missing key) proves nothing.
+function runCheck(cwd: string, cfg: Config): { ok: boolean; detail: string } {
+  const r = shell(cfg.commands.check, cwd);
+  const tail = r.out.split("\n").slice(-15).join("\n");
+  if (!r.ok) return { ok: false, detail: `'${cfg.commands.check}' failed:\n${tail}` };
+  let skipped = 0;
+  for (const m of r.out.matchAll(new RegExp(cfg.skippedPattern, "gi"))) skipped += Number(m[1]) || 0;
+  if (skipped > cfg.maxSkippedTests)
+    return { ok: false, detail: `${skipped} tests were skipped (limit ${cfg.maxSkippedTests}). Make them run:\n${tail}` };
+  return { ok: true, detail: tail.split("\n").slice(-2).join("\n") };
+}
+
+// ---------- commands: the ledger ----------
 
 function preflight(): void {
+  const cfg = config();
   const problems: string[] = [];
   const branch = git(["branch", "--show-current"]).out;
-  if (branch !== config.defaultBranch) problems.push(`main checkout is on '${branch}', expected '${config.defaultBranch}'`);
+  if (!branch) problems.push("the checkout is not on a branch (detached HEAD)");
   const dirty = dirtyOutsideFactory();
   if (dirty.length) problems.push(`uncommitted changes outside factory/: ${dirty.join(", ")}`);
-  if (existsSync(join(ROOT, "package.json")) && !existsSync(join(ROOT, "node_modules")))
-    problems.push(`dependencies missing, run: ${config.commands.setup}`);
-  const ignore = existsSync(join(ROOT, ".gitignore")) ? readFileSync(join(ROOT, ".gitignore"), "utf8") : "";
+  const ignore = existsSync(join(root(), ".gitignore")) ? readFileSync(join(root(), ".gitignore"), "utf8") : "";
   if (!ignore.includes(".claude/worktrees")) problems.push("add .claude/worktrees/ to .gitignore");
+  const slug = repoSlug();
+  const api = gh([`repos/${slug}`, "--jq", ".full_name"]);
+  if (!api.ok) problems.push(`GitHub is not reachable with 'gh api' for ${slug}: ${api.out.split("\n")[0]}`);
+  if (!problems.length) {
+    commitLedger("factory: ledger before run");
+    const sync = syncLine();
+    if (!sync.ok) problems.push(`cannot bring in the latest '${cfg.defaultBranch}': ${sync.detail}`);
+  }
+  if (!problems.length) {
+    const pre = shell(cfg.commands.preflight, root());
+    if (!pre.ok) problems.push(`'${cfg.commands.preflight}' failed: ${pre.out.split("\n").slice(-5).join(" | ")}`);
+  }
   if (problems.length) {
     console.log(JSON.stringify({ ok: false, problems }, null, 2));
     process.exit(1);
   }
-  console.log(JSON.stringify({ ok: true, branch, maxParallel: config.maxParallel, maxRounds: config.maxRounds }));
+  console.log(JSON.stringify({ ok: true, branch, repository: slug, maxParallel: cfg.maxParallel, maxRounds: cfg.maxRounds, autoMerge: cfg.merge.auto, ci: cfg.merge.ci }));
 }
 
 function board(): void {
@@ -222,17 +464,17 @@ function next(n: number): void {
   const tickets = allTickets();
   const merged = new Set(tickets.filter((t) => t.status === "merged").map((t) => t.id));
   const ready = tickets
-    .filter((t) => t.status === "ready" && t.depends_on.every((d) => merged.has(d)))
+    .filter((t) => (t.status === "ready" || t.status === "specced") && t.depends_on.every((d) => merged.has(d)))
     .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))
     .slice(0, n)
-    .map(({ id, title, type, priority, file }) => ({ id, title, type, priority, file: file.replace(`${ROOT}/`, "") }));
+    .map(({ id, title, type, priority, status }) => ({ id, title, type, priority, status }));
   console.log(JSON.stringify(ready, null, 2));
 }
 
 function show(id: string): void {
   const t = getTicket(id);
   console.log(readFileSync(t.file, "utf8"));
-  const spec = join(SPECS, `${id}.md`);
+  const spec = join(paths().specs, `${id}.md`);
   if (existsSync(spec)) console.log(`\n----- spec -----\n${readFileSync(spec, "utf8")}`);
   if (existsSync(runPath(id))) console.log(`\n----- run -----\n${readFileSync(runPath(id), "utf8")}`);
 }
@@ -257,148 +499,416 @@ function add(argv: string[]): void {
       source: { type: "string", default: "manual" },
       type: { type: "string", default: "feature" },
       priority: { type: "string", default: "3" },
+      depends: { type: "string", default: "" },
     },
   });
   if (!values.title) fail("add needs --title");
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
   const id = `T-${String((ids.length ? Math.max(...ids) : 0) + 1).padStart(3, "0")}`;
   const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
-  const ticket: Ticket = {
+  mkdirSync(paths().tickets, { recursive: true });
+  writeTicket({
     id,
     title: values.title.replace(/\n/g, " "),
     status: "ready",
     type: values.type!,
     priority: Number(values.priority),
-    depends_on: [],
+    depends_on: values.depends!.split(",").map((s) => s.trim()).filter(Boolean),
     source: values.source!,
     body: `## Request\n\n${body.trim() || values.title}`,
-    file: join(TICKETS, `${id}.md`),
-  };
-  writeTicket(ticket);
+    file: join(paths().tickets, `${id}.md`),
+  });
   console.log(id);
 }
 
 function log(id: string, stage: string, json?: string): void {
-  const data = json ? (JSON.parse(json) as Record<string, unknown>) : {};
+  let data: Record<string, unknown> = {};
+  if (json) {
+    try {
+      data = JSON.parse(json) as Record<string, unknown>;
+    } catch {
+      data = { note: json };
+    }
+  }
   appendEvent(getTicket(id), stage, data);
   console.log(`${id}: logged ${stage}`);
 }
 
-function escalationCheck(branch: string): void {
-  const base = config.defaultBranch;
-  const files = git(["diff", "--name-status", `${base}...${branch}`]).out.split("\n").filter(Boolean);
-  const numstat = git(["diff", "--numstat", `${base}...${branch}`]).out.split("\n").filter(Boolean);
-  const lines = numstat.reduce((sum, row) => {
-    const [a, d] = row.split("\t");
-    return sum + (Number(a) || 0) + (Number(d) || 0);
-  }, 0);
+// Decisions live in the ledger, numbered by this script, so two sessions
+// cannot give the same number to two decisions.
+function decide(text: string, ticket?: string): string {
+  if (!text) fail("usage: factory decide <text>");
+  const file = join(paths().factory, "decisions.md");
+  const old = existsSync(file) ? readFileSync(file, "utf8") : "# Decisions\n\nA decision is binding until a later decision replaces it.\n";
+  const numbers = [...old.matchAll(/^- D-(\d+)/gm)].map((m) => Number(m[1]));
+  const id = `D-${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(3, "0")}`;
+  writeFileSync(file, `${old.trimEnd()}\n- ${id} (${now().slice(0, 10)}${ticket ? `, ${ticket}` : ""}): ${text.replace(/\n/g, " ")}\n`);
+  return id;
+}
+
+// The owner answers a ticket that stopped with a question before any build.
+function answer(id: string, text: string): void {
+  if (!id || !text) fail("usage: factory answer <id> <text>");
+  const t = getTicket(id);
+  if (t.status !== "needs-human") fail(`${id} is '${t.status}', not needs-human`);
+  const decision = decide(text, id);
+  t.body = `${t.body}\n\n## Owner decision (${decision})\n\n${text}`;
+  t.status = "ready";
+  writeTicket(t);
+  appendEvent(t, "status", { from: "needs-human", to: "ready", note: `owner answered (${decision})` });
+  console.log(`${id}: needs-human -> ready, recorded as ${decision}`);
+}
+
+// The architect reviews the whole system every few merged tickets.
+function reviewDue(): void {
+  const file = join(paths().factory, "last-system-review.json");
+  const last = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { commit: string; merged: number }) : { commit: "", merged: 0 };
+  const merged = allTickets().filter((t) => t.status === "merged").length;
+  const every = config().architect.systemReviewEvery;
+  console.log(JSON.stringify({ due: every > 0 && merged - last.merged >= every, mergedSince: merged - last.merged, every, lastReviewCommit: last.commit }));
+}
+
+function reviewDone(): void {
+  const merged = allTickets().filter((t) => t.status === "merged").length;
+  writeFileSync(join(paths().factory, "last-system-review.json"), `${JSON.stringify({ at: now(), commit: git(["rev-parse", "HEAD"]).out.trim(), merged })}\n`);
+  console.log("recorded");
+}
+
+// ---------- commands: the gate ----------
+
+// What the builder changed: {path: [added lines, deleted lines]}, committed or
+// not. The base is where the builder's branch left the line's checkout, so the
+// ledger commits and other tickets' merges never count as the builder's work.
+function builderChanges(mainRoot: string, worktree: string): { base: string; changes: Map<string, [number, number]> } {
+  const lineHead = gitIn(mainRoot, ["rev-parse", "HEAD"]).out.trim();
+  const base = gitIn(worktree, ["merge-base", "HEAD", lineHead]).out.trim();
+  const changes = new Map<string, [number, number]>();
+  for (const row of gitIn(worktree, ["diff", "--numstat", "--no-renames", base]).out.split("\n").filter(Boolean)) {
+    const [a, d, path] = row.split("\t");
+    changes.set(path, a === "-" ? [0, 0] : [Number(a), Number(d)]);
+  }
+  for (const path of gitIn(worktree, ["ls-files", "--others", "--exclude-standard"]).out.split("\n").filter(Boolean)) {
+    let lines = 0;
+    try {
+      lines = readFileSync(join(worktree, path), "utf8").split("\n").length;
+    } catch {
+      lines = 0;
+    }
+    changes.set(path, [lines, 0]);
+  }
+  for (const path of [...changes.keys()]) if (path.startsWith(".factory/")) changes.delete(path);
+  return { base, changes };
+}
+
+function gateChecks(mainRoot: string, worktree: string, id: string, withCheck: boolean): { pass: boolean; base: string; checks: Check[] } {
+  const cfg = loadConfig(mainRoot);
+  const spec = readSpec(mainRoot, id);
+  const checks: Check[] = [];
+  const addCheck = (check: string, pass: boolean, detail: string) => checks.push({ check, pass, detail });
+  if (!spec) return { pass: false, base: "", checks: [{ check: "spec", pass: false, detail: `no spec for ${id}` }] };
+
+  const { base, changes } = builderChanges(mainRoot, worktree);
+  const all = [...changes.keys()].filter((p) => !matches(p, cfg.ignore));
+  const isTest = (p: string) => matches(p, cfg.testPaths);
+  const code = all.filter((p) => !isTest(p) && !matches(p, cfg.flowDocs));
+
+  const dirty = gitIn(worktree, ["status", "--porcelain", "--", ".", ":!.factory"]).out;
+  addCheck("committed", !dirty, dirty ? "uncommitted changes: commit the work" : "all work is committed");
+
+  const outside = code.filter((p) => !matches(p, spec.files)).sort();
+  addCheck("scope", !outside.length, outside.length ? `changed but not in the spec 'files' list: ${outside.join(", ")}` : "all changed files are in the spec");
+
+  // A file that this ticket creates is not yet shared, so it is not a hit.
+  const existed = (p: string) => gitIn(worktree, ["cat-file", "-e", `${base}:${p}`], true).ok;
+  const hit = code.filter((p) => matches(p, cfg.protected) && existed(p)).sort();
+  addCheck("protected", spec.touches_protected || !hit.length, !hit.length ? "no protected file changed" : `${spec.touches_protected ? "allowed by the spec" : "protected files changed"}: ${hit.join(", ")}`);
+
+  const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p)![0] - changes.get(p)![1], 0);
+  addCheck("line_budget", spec.line_budget !== undefined && net <= spec.line_budget, spec.line_budget === undefined ? "line_budget is missing in the spec" : `net code lines ${net >= 0 ? "+" : ""}${net}, budget ${spec.line_budget}`);
+
+  const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p)![0], 0);
+  addCheck("tests_added", testLines > 0 || spec.no_test_needed, `${testLines} test lines added`);
+
+  if (withCheck) {
+    const r = runCheck(worktree, cfg);
+    addCheck("check", r.ok, r.detail);
+  }
+  return { pass: checks.every((c) => c.pass), base, checks };
+}
+
+function gate(id: string, worktree: string, argv: string[]): void {
+  if (!id || !worktree) fail("usage: factory gate <id> <worktree> [--no-check]");
+  const result = gateChecks(root(), resolve(worktree), id, !argv.includes("--no-check"));
+  appendEvent(getTicket(id), "gate", { pass: result.pass, failed: result.checks.filter((c) => !c.pass).map((c) => c.check) });
+  console.log(JSON.stringify({ id, ...result }, null, 2));
+  process.exit(result.pass ? 0 : 1);
+}
+
+function escalationCheck(id: string, branch: string): void {
+  if (!id || !branch) fail("usage: factory escalation-check <id> <branch>");
+  const cfg = config();
+  const spec = readSpec(root(), id);
+  const base = git(["merge-base", "HEAD", branch]).out.trim();
+  const files = git(["diff", "--name-status", "--no-renames", base, branch]).out.split("\n").filter(Boolean);
+  const lines = git(["diff", "--numstat", base, branch]).out.split("\n").filter(Boolean)
+    .reduce((sum, row) => sum + (Number(row.split("\t")[0]) || 0) + (Number(row.split("\t")[1]) || 0), 0);
   const reasons: string[] = [];
+  if (!cfg.merge.auto) reasons.push("this project merges only with the owner's approval (merge.auto is false)");
   for (const row of files) {
     const [kind, path] = row.split("\t");
-    if (kind.startsWith("D")) reasons.push(`deletes ${path}`);
-    const hit = config.alwaysEscalate.find((p) => path === p || path.startsWith(p));
-    if (hit) reasons.push(`touches protected path ${path}`);
-    if (config.migrations && path.startsWith(config.migrations.path)) reasons.push(...migrationRisks(kind, path, branch));
+    if (kind.startsWith("D") && !(spec && matches(path, spec.files))) reasons.push(`deletes ${path}, which the spec does not list`);
+    if (matches(path, cfg.alwaysEscalate)) reasons.push(`touches ${path}, which always goes to the owner`);
+    if (cfg.migrations && path.startsWith(cfg.migrations.path)) {
+      if (!kind.startsWith("A")) reasons.push(`edits existing migration ${path}`);
+      else {
+        const word = git(["show", `${branch}:${path}`]).out.match(new RegExp(cfg.migrations.destructive, "i"))?.[0];
+        if (word) reasons.push(`migration ${path} contains ${word.toUpperCase()}`);
+      }
+    }
   }
-  if (lines > config.maxDiffLines) reasons.push(`diff is ${lines} lines (limit ${config.maxDiffLines})`);
-  console.log(JSON.stringify({ branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons }, null, 2));
+  if (lines > cfg.maxDiffLines) reasons.push(`diff is ${lines} lines (limit ${cfg.maxDiffLines})`);
+  console.log(JSON.stringify({ id, branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons }, null, 2));
 }
 
-// A new migration that only adds things can merge without a human. Editing a
-// migration that already exists, or one that matches the config's
-// `migrations.destructive` pattern, cannot.
-function migrationRisks(kind: string, path: string, branch: string): string[] {
-  if (!kind.startsWith("A")) return [`edits existing migration ${path}`];
-  const sql = git(["show", `${branch}:${path}`]).out;
-  const hit = sql.match(new RegExp(config.migrations!.destructive, "i"));
-  const word = hit?.[1] ?? hit?.[0];
-  return word ? [`migration ${path} contains ${word.toUpperCase()}`] : [];
+// ---------- commands: the merge queue ----------
+
+function waitForCi(slug: string, sha: string, cfg: Config): { ok: boolean; detail: string } {
+  const deadline = Date.now() + cfg.merge.ciTimeoutMinutes * 60_000;
+  const noRunsDeadline = Date.now() + 3 * 60_000;
+  const wait = Number(process.env.FACTORY_POLL_MS ?? 20_000);
+  for (;;) {
+    const r = gh([`repos/${slug}/commits/${sha}/check-runs`]);
+    const runs: { name: string; status: string; conclusion: string | null }[] = r.json?.check_runs ?? [];
+    if (runs.length && runs.every((c) => c.status === "completed")) {
+      const bad = runs.filter((c) => !["success", "neutral", "skipped"].includes(c.conclusion ?? ""));
+      return bad.length
+        ? { ok: false, detail: `CI failed: ${bad.map((c) => `${c.name} (${c.conclusion})`).join(", ")}` }
+        : { ok: true, detail: `CI passed: ${runs.map((c) => c.name).join(", ")}` };
+    }
+    if (!runs.length && Date.now() > noRunsDeadline) return { ok: false, detail: "no CI run started for this commit in 3 minutes (merge.ci is 'required')" };
+    if (Date.now() > deadline) return { ok: false, detail: `CI did not finish in ${cfg.merge.ciTimeoutMinutes} minutes` };
+    sleep(wait);
+  }
 }
 
+// Opens (or finds) the pull request for a pushed branch, waits for CI when the
+// project requires it, and merges with a merge commit.
+function pullRequestAndMerge(remoteBranch: string, sha: string, title: string, body: string): { result: "merged" | "conflict" | "checks-failed" | "blocked"; detail: string; pr?: number } {
+  const cfg = config();
+  const slug = repoSlug();
+  const owner = slug.split("/")[0];
+  let pr: number | undefined = gh(["-X", "GET", `repos/${slug}/pulls`, "-f", `head=${owner}:${remoteBranch}`, "-f", "state=open"]).json?.[0]?.number;
+  if (!pr) {
+    const created = gh(["-X", "POST", `repos/${slug}/pulls`, "-f", `title=${title}`, "-f", `head=${remoteBranch}`, "-f", `base=${cfg.defaultBranch}`, "-f", `body=${body}`]);
+    pr = created.json?.number;
+    if (!pr) return { result: "blocked", detail: `cannot open the pull request: ${created.out.split("\n").slice(0, 3).join(" ")}` };
+  }
+  if (cfg.merge.ci === "required") {
+    const ci = waitForCi(slug, sha, cfg);
+    if (!ci.ok) return { result: ci.detail.startsWith("CI failed") ? "checks-failed" : "blocked", detail: ci.detail, pr };
+  }
+  let last = "";
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const merged = gh(["-X", "PUT", `repos/${slug}/pulls/${pr}/merge`, "-f", "merge_method=merge", "-f", `sha=${sha}`]);
+    if (merged.ok && merged.json?.merged) return { result: "merged", detail: `pull request #${pr}`, pr };
+    last = merged.json?.message ?? merged.out.split("\n")[0];
+    if (/conflict/i.test(last)) return { result: "conflict", detail: last, pr };
+    sleep(Number(process.env.FACTORY_POLL_MS ?? 5_000));
+  }
+  return { result: "blocked", detail: `GitHub refused the merge of pull request #${pr}: ${last}`, pr };
+}
+
+function finishMerge(t: Ticket, outcome: { result: string; detail: string; pr?: number }, branch: string, exitCode: number): never {
+  appendEvent(t, "merge", { result: outcome.result, branch, detail: outcome.detail, ...(outcome.pr ? { pr: outcome.pr } : {}) });
+  commitLedger(`factory: ${t.id} ${outcome.result}`);
+  console.log(JSON.stringify({ id: t.id, ...outcome }));
+  process.exit(exitCode);
+}
+
+// Exit codes: 0 merged, 3 conflict with the default branch, 4 checks failed,
+// 5 blocked (push, pull request or CI could not run; a person must look).
 function merge(id: string, branch: string): void {
+  if (!id || !branch) fail("usage: factory merge <id> <branch>");
+  const cfg = config();
   const t = getTicket(id);
-  const current = git(["branch", "--show-current"]).out;
-  if (current !== config.defaultBranch) fail(`merge must run on ${config.defaultBranch}, not ${current}`);
+  if (t.status !== "approved") fail(`${id} is '${t.status}'. Only an approved ticket can merge.`);
   commitLedger(`factory: ledger before merging ${id}`);
   const dirty = dirtyOutsideFactory();
-  if (dirty.length) fail(`main checkout has uncommitted changes: ${dirty.join(", ")}`);
+  if (dirty.length) fail(`the line's checkout has uncommitted changes: ${dirty.join(", ")}`);
 
-  const attempt = git(["merge", "--no-ff", "--no-commit", branch], { allowFail: true });
-  if (!attempt.ok) {
-    git(["merge", "--abort"], { allowFail: true });
-    appendEvent(t, "merge", { result: "conflict", branch });
-    commitLedger(`factory: ${id} merge conflict`);
-    console.log(JSON.stringify({ id, result: "conflict", detail: attempt.out.split("\n").slice(-5) }));
-    process.exit(3);
+  let worktree = worktreeOf(branch);
+  let temporary = false;
+  if (!worktree) {
+    worktree = join(root(), ".claude", "worktrees", `merge-${id}`);
+    gitIn(root(), ["worktree", "add", "--force", worktree, branch]);
+    temporary = true;
+  }
+  const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree!], true);
+
+  // The branch must hold the latest default branch, so the checks below (and
+  // CI) run on the same code that the merge will produce.
+  const ref = fetchDefault();
+  const before = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
+  if (!gitIn(worktree, ["merge", "--no-edit", ref], true).ok) {
+    gitIn(worktree, ["merge", "--abort"], true);
+    cleanup();
+    finishMerge(t, { result: "conflict", detail: `merge conflict with the latest ${cfg.defaultBranch}` }, branch, 3);
+  }
+  const sha = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
+  if (sha !== before) {
+    const check = runCheck(worktree, cfg);
+    if (!check.ok) {
+      cleanup();
+      finishMerge(t, { result: "checks-failed", detail: `after bringing in ${cfg.defaultBranch}: ${check.detail}` }, branch, 4);
+    }
   }
 
-  try {
-    execSync(config.commands.check, { cwd: ROOT, stdio: "pipe" });
-  } catch (err) {
-    git(["merge", "--abort"], { allowFail: true });
-    const out = String((err as { stdout?: Buffer }).stdout ?? "").split("\n").slice(-15).join("\n");
-    appendEvent(t, "merge", { result: "checks-failed", branch });
-    commitLedger(`factory: ${id} failed checks after merge`);
-    console.log(JSON.stringify({ id, result: "checks-failed", detail: out }));
-    process.exit(4);
-  }
+  const remoteBranch = `${cfg.merge.branchPrefix}${id}`;
+  const push = gitIn(worktree, ["push", "--force", "origin", `HEAD:refs/heads/${remoteBranch}`], true);
+  cleanup();
+  if (!push.ok) finishMerge(t, { result: "blocked", detail: `cannot push ${remoteBranch}: ${push.out.split("\n").slice(-3).join(" ")}` }, branch, 5);
 
-  git(["commit", "--no-verify", "-m", `factory: merge ${id} ${t.title}`]);
+  const outcome = pullRequestAndMerge(remoteBranch, sha, `${id}: ${t.title}`, `Built by the factory line from \`factory/specs/${id}.md\`.`);
+  if (outcome.result !== "merged") finishMerge(t, outcome, branch, outcome.result === "conflict" ? 3 : outcome.result === "checks-failed" ? 4 : 5);
+
+  gh(["-X", "DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`]);
+  const sync = syncLine();
   t.status = "merged";
   writeTicket(t);
-  appendEvent(t, "merge", { result: "merged", branch, commit: git(["rev-parse", "--short", "HEAD"]).out });
-  commitLedger(`factory: ${id} merged`);
-  console.log(JSON.stringify({ id, result: "merged", branch }));
+  finishMerge(t, { ...outcome, detail: sync.ok ? outcome.detail : `${outcome.detail}; but the line's checkout could not bring in the merge: ${sync.detail}` }, branch, 0);
 }
 
-function report(): void {
-  if (!existsSync(RUNS)) return console.log("no runs yet");
-  const runs = readdirSync(RUNS)
-    .filter((f) => /^T-\d+\.json$/.test(f))
-    .map((f) => JSON.parse(readFileSync(join(RUNS, f), "utf8")) as RunRecord);
-  if (!runs.length) return console.log("no runs yet");
+// Sends the ledger commits (tickets, specs, run records) to the default
+// branch through a pull request. It merges only when nothing outside
+// factory/ differs, so product code can never arrive this way.
+function close(): void {
+  const cfg = config();
+  commitLedger("factory: update ledger");
+  const ref = fetchDefault();
+  const ahead = git(["diff", "--name-only", `${ref}...HEAD`]).out.split("\n").filter(Boolean);
+  if (!ahead.length) return console.log(JSON.stringify({ result: "nothing-to-send" }));
+  const foreign = ahead.filter((p) => !p.startsWith("factory/"));
+  const current = git(["branch", "--show-current"]).out;
+  const remoteBranch = current === cfg.defaultBranch ? `${cfg.merge.branchPrefix}ledger-${Date.now()}` : current;
+  const push = git(["push", "origin", `HEAD:refs/heads/${remoteBranch}`], true);
+  if (!push.ok) {
+    console.log(JSON.stringify({ result: "blocked", detail: `cannot push ${remoteBranch}: ${push.out.split("\n").slice(-3).join(" ")}` }));
+    process.exit(5);
+  }
+  if (foreign.length) {
+    console.log(JSON.stringify({ result: "pushed-not-merged", branch: remoteBranch, detail: `the branch also changes files outside factory/: ${foreign.slice(0, 10).join(", ")}` }));
+    process.exit(5);
+  }
+  const outcome = pullRequestAndMerge(remoteBranch, git(["rev-parse", "HEAD"]).out.trim(), "factory: ledger", "Tickets, specs and run records from the factory line. No product code.");
+  if (outcome.result === "merged") {
+    if (current === cfg.defaultBranch) gh(["-X", "DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`]);
+    syncLine();
+  }
+  console.log(JSON.stringify({ ...outcome, branch: remoteBranch }));
+  process.exit(outcome.result === "merged" ? 0 : 5);
+}
 
-  const rows = runs.map((r) => {
-    const rounds = r.events.filter((e) => e.stage === "build").length;
-    const fails = r.events.filter((e) => e.stage === "evaluate" && e.verdict === "FAIL").length;
-    const minutes = r.finishedAt ? (Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 60000 : undefined;
-    const costFile = join(RUNS, `${r.ticket}.claude.json`);
-    const cost = existsSync(costFile)
-      ? Number((JSON.parse(readFileSync(costFile, "utf8")) as { total_cost_usd?: number }).total_cost_usd ?? 0)
-      : undefined;
-    return { ticket: r.ticket, outcome: r.outcome ?? "in progress", rounds, evaluatorFails: fails, minutes, cost };
-  });
+// ---------- commands: the report ----------
 
-  console.table(
-    rows.map((r) => ({
-      ticket: r.ticket,
-      outcome: r.outcome,
-      rounds: r.rounds,
-      "eval fails": r.evaluatorFails,
-      minutes: r.minutes?.toFixed(1) ?? "",
-      "cost (usd)": r.cost?.toFixed(2) ?? "",
-    })),
-  );
-
+function report(argv: string[]): void {
+  const dir = paths().runs;
+  const records = existsSync(dir)
+    ? readdirSync(dir).filter((f) => /^T-\d+\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as RunRecord)
+    : [];
+  const count = (r: RunRecord, test: (e: RunEvent) => boolean) => r.events.filter(test).length;
+  const rows = records.map((r) => ({
+    ticket: r.ticket,
+    outcome: r.outcome ?? "in progress",
+    builds: count(r, (e) => e.stage === "build"),
+    gateFails: count(r, (e) => e.stage === "gate" && e.pass === false),
+    gradeFails: r.events.filter((e) => e.stage === "grade" && e.verdict === "FAIL").map((e) => String(e.grader ?? "?")),
+    mergeProblems: r.events.filter((e) => e.stage === "merge" && e.result !== "merged").map((e) => String(e.result)),
+    escalation: [...r.events].reverse().find((e) => e.stage === "needs-human")?.note as string | undefined,
+    minutes: r.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 6000) / 10 : undefined,
+  }));
   const done = rows.filter((r) => r.outcome !== "in progress");
   const merged = done.filter((r) => r.outcome === "merged");
-  const firstTime = merged.filter((r) => r.rounds <= 1);
+  const tally = (items: string[]) => items.reduce<Record<string, number>>((acc, k) => ((acc[k] = (acc[k] ?? 0) + 1), acc), {});
+  const summary = {
+    finished: done.length,
+    merged: merged.length,
+    mergedOnFirstBuild: merged.filter((r) => r.builds <= 1).length,
+    sentToOwner: done.filter((r) => r.outcome === "needs-human").length,
+    rejected: done.filter((r) => r.outcome === "rejected").length,
+    gateFails: rows.reduce((s, r) => s + r.gateFails, 0),
+    gradeFailsByGrader: tally(rows.flatMap((r) => r.gradeFails)),
+    mergeProblems: tally(rows.flatMap((r) => r.mergeProblems)),
+    escalationReasons: rows.filter((r) => r.outcome === "needs-human" && r.escalation).map((r) => `${r.ticket}: ${r.escalation}`),
+  };
+  if (argv.includes("--json")) return console.log(JSON.stringify({ summary, tickets: rows }, null, 2));
+  if (!rows.length) return console.log("no runs yet");
+  console.table(rows.map((r) => ({ ticket: r.ticket, outcome: r.outcome, builds: r.builds, "gate fails": r.gateFails, "grade fails": r.gradeFails.join(" ") || "", minutes: r.minutes ?? "" })));
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
-  console.log(`finished: ${done.length}`);
-  console.log(`merged: ${merged.length} (${pct(merged.length, done.length)})`);
-  console.log(`merged on the first build: ${firstTime.length} (${pct(firstTime.length, merged.length)})`);
-  console.log(`sent to a human: ${done.filter((r) => r.outcome === "needs-human").length}`);
+  console.log(`finished: ${summary.finished}`);
+  console.log(`merged: ${summary.merged} (${pct(summary.merged, summary.finished)})`);
+  console.log(`merged on the first build: ${summary.mergedOnFirstBuild} (${pct(summary.mergedOnFirstBuild, summary.merged)})`);
+  console.log(`sent to the owner: ${summary.sentToOwner}`);
+  for (const line of summary.escalationReasons) console.log(`  ${line}`);
 }
 
-// ---------- utils ----------
+// ---------- hooks ----------
 
-function now(): string {
-  return new Date().toISOString();
+function readHookInput(): any {
+  try {
+    return JSON.parse(readFileSync(0, "utf8"));
+  } catch {
+    return {};
+  }
 }
 
-function fail(message: string): never {
-  console.error(`factory: ${message}`);
-  process.exit(1);
+// PostToolUse on Write|Edit: runs the per-file checks in `editChecks` for the
+// edited file. Exit code 2 sends the failure straight back to the agent.
+function hookEdit(): void {
+  const file: string = readHookInput().tool_input?.file_path ?? "";
+  if (!file || !existsSync(file)) return;
+  const top = run("git", ["rev-parse", "--show-toplevel"], dirname(file));
+  if (!top.ok) return;
+  const checkout = top.out.trim();
+  const configDir = [checkout, process.env.CLAUDE_PROJECT_DIR ?? ""].find((d) => d && existsSync(join(d, "factory", "config.json")));
+  if (!configDir) return;
+  const rel = resolve(file).replace(/\\/g, "/").replace(`${checkout.replace(/\\/g, "/")}/`, "");
+  for (const [pattern, command] of Object.entries(loadConfig(configDir).editChecks)) {
+    if (!globToRegex(pattern.replace(/\*+/g, "**")).test(rel)) continue;
+    const r = shell(command.replaceAll("{file}", `'${rel.replaceAll("'", "'\\''")}'`), checkout);
+    if (!r.ok) {
+      console.error(`Check failed after editing ${rel} (${command}):\n${r.out.split("\n").slice(0, 30).join("\n")}`);
+      process.exit(2);
+    }
+  }
+}
+
+// SubagentStop for the builder: the stop cord. A builder cannot report "done"
+// while the gate fails. After MAX_BLOCKS attempts the hook lets it stop; the
+// supervisor runs the gate again and sends the ticket to the owner.
+function hookBuilderStop(): void {
+  const MAX_BLOCKS = 3;
+  const input = readHookInput();
+  const message: string = input.last_assistant_message ?? "";
+  const mainRoot = process.env.CLAUDE_PROJECT_DIR ?? "";
+  const worktree = message.match(/^WORKTREE: (.+)$/m)?.[1]?.trim() || input.cwd || "";
+  const id = message.match(/^TICKET: (\S+)/m)?.[1] ?? "";
+  if (!mainRoot || !worktree || !existsSync(worktree) || !existsSync(join(mainRoot, "factory", "config.json"))) return;
+  if (!id) return block("End with the required report. It must start with the line 'TICKET: <id>'.");
+  if (/^NOTES: .*\bIMPOSSIBLE\b/m.test(message)) return;
+
+  const counter = join(worktree, ".factory", "gate-blocks");
+  const blocks = existsSync(counter) ? Number(readFileSync(counter, "utf8")) || 0 : 0;
+  const result = gateChecks(mainRoot, worktree, id, true);
+  if (result.pass || blocks >= MAX_BLOCKS) return rmSync(counter, { force: true });
+
+  mkdirSync(dirname(counter), { recursive: true });
+  writeFileSync(counter, String(blocks + 1));
+  const problems = result.checks.filter((c) => !c.pass).map((c) => `- ${c.check}: ${c.detail}`).join("\n");
+  block(`Not done yet (gate attempt ${blocks + 1} of ${MAX_BLOCKS}).\n${problems}\nFix this, commit, then finish with the required report. If the spec cannot be met inside its limits, write 'NOTES: IMPOSSIBLE, <why>' in the report.`);
+
+  function block(reason: string): void {
+    console.log(JSON.stringify({ decision: "block", reason }));
+  }
 }
 
 // ---------- dispatch ----------
@@ -412,7 +922,7 @@ switch (command) {
     board();
     break;
   case "next":
-    next(Number(rest[0] ?? config.maxParallel));
+    next(Number(rest[0] ?? config().maxParallel));
     break;
   case "show":
     show(rest[0]);
@@ -426,19 +936,47 @@ switch (command) {
   case "log":
     log(rest[0], rest[1], rest[2]);
     break;
+  case "decide":
+    console.log(decide(rest.join(" ")));
+    break;
+  case "answer":
+    answer(rest[0], rest.slice(1).join(" "));
+    break;
+  case "review-due":
+    reviewDue();
+    break;
+  case "review-done":
+    reviewDone();
+    break;
+  case "spec-check":
+    specCheck(rest[0]);
+    break;
+  case "overlap":
+    overlap(rest);
+    break;
+  case "gate":
+    gate(rest[0], rest[1], rest.slice(2));
+    break;
   case "escalation-check":
-    escalationCheck(rest[0]);
+    escalationCheck(rest[0], rest[1]);
     break;
   case "merge":
     merge(rest[0], rest[1]);
+    break;
+  case "close":
+    close();
     break;
   case "commit-ledger":
     console.log(commitLedger(rest.join(" ") || "factory: update ledger") ? "committed" : "nothing to commit");
     break;
   case "report":
-    report();
+    report(rest);
+    break;
+  case "hook":
+    if (rest[0] === "edit") hookEdit();
+    else if (rest[0] === "builder-stop") hookBuilderStop();
     break;
   default:
-    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 20).join("\n"));
+    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 28).join("\n"));
     process.exit(command ? 1 : 0);
 }

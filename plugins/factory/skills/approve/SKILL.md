@@ -1,26 +1,27 @@
 ---
-description: A person has reviewed an escalated factory ticket and accepts it. Sends it through the merge queue.
-argument-hint: "<ticket-id>"
+description: The owner accepts a factory ticket that waits for them, or answers its question. A built ticket goes through the merge queue. A ticket that stopped with a question goes back to the queue with the answer.
+argument-hint: "<ticket-id> [answer]"
 allowed-tools: Bash(factory *)
 disable-model-invocation: true
 ---
 
 # Approve $ARGUMENTS
 
-The `factory` command is the factory CLI. Run it from the repository root.
+The first word is the ticket id. The rest, if present, is the owner's answer
+to the ticket's question. Run `factory` from the repository root.
 
-1. Run `factory show <id>` and find the branch of the last `build` event in
-   the run record. If the ticket is not `needs-human` or has no build, say so
-   and stop.
-2. Run `factory preflight`. If it fails, print the problems and stop.
-3. Run `factory set <id> approved "approved by human"`.
-4. Run `factory merge <id> <branch>`.
+1. Run `factory show <id>`. If the ticket is not `needs-human`, say so and stop.
+2. **With an answer:** run `factory answer <id> "<answer>"`, then
+   `factory commit-ledger "factory: <id> answered"` and `factory close`.
+   Say that the ticket is in the queue again and that `/factory:run <id>` builds it. Stop.
+3. **Without an answer:** find the branch of the last `build` event in the
+   run record. If there is no build, tell the owner that this ticket waits
+   for an answer, show the question, and stop.
+4. Run `factory preflight`. If it fails, print the problems and stop.
+5. Run `factory set <id> approved "approved by the owner"`, then `factory merge <id> <branch>`.
    - exit 0: merged.
-   - exit 3 (merge conflict with the latest default branch): run
-     `factory set <id> needs-human "merge conflict with the latest default branch"`
-     and tell the user to merge the default branch into `<branch>`, resolve,
-     and run `/factory:approve <id>` again.
-   - exit 4 (checks fail after merging): run
-     `factory set <id> needs-human "checks fail on main after merge"`.
-5. Run `factory commit-ledger "factory: <id> approved by human"` and print
-   one line: `<id>  merged | needs human: <reason>`.
+   - exit 3: `factory set <id> needs-human "merge conflict with the default branch"`.
+     Tell the owner that `/factory:run <id>` is not possible for a parked
+     ticket, and that the simplest way is `/factory:reject <id> conflict` and a new ticket.
+   - exit 4 or 5: `factory set <id> needs-human "<detail>"`.
+6. Run `factory close` and print one line: `<id>  merged | waiting: <reason>`.
