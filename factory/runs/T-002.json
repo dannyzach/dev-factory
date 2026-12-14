@@ -1,0 +1,19 @@
+{
+  "ticket": "T-002",
+  "title": "Show the line price in the cart summary",
+  "startedAt": "2026-12-14T07:16:34.937Z",
+  "events": [
+    {
+      "at": "2026-12-14T07:16:34.937Z",
+      "stage": "architect",
+      "verdict": "PASS",
+      "notes": "stays in Cart.summary, uses format_price"
+    },
+    {
+      "at": "2026-12-14T07:16:35.262Z",
+      "stage": "status",
+      "from": "ready",
+      "to": "specced"
+    }
+  ]
+}
