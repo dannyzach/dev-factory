@@ -10,7 +10,7 @@ disable-model-invocation: true
 ## The `factory` command
 
 In this text, `factory <command>` means: run
-`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts" <command>`
+`node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>`
 from the repository root. Type the full line each time.
 
 The first word is the ticket id. The rest, if present, is the owner's answer

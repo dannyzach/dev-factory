@@ -4,7 +4,7 @@
       {
         "matcher": "Write|Edit",
         "hooks": [
-          { "type": "command", "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts\" hook edit" }
+          { "type": "command", "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs\" hook edit" }
         ]
       }
     ],
@@ -12,7 +12,7 @@
       {
         "matcher": "^(factory:)?builder$",
         "hooks": [
-          { "type": "command", "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/cli.ts\" hook builder-stop", "timeout": 900 }
+          { "type": "command", "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs\" hook builder-stop", "timeout": 900 }
         ]
       }
     ]

@@ -9,6 +9,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+if (process.argv[2] === "--version") {
+  console.log("fake gh");
+  process.exit(0);
+}
 const args = process.argv.slice(3); // drop "api"
 const stateFile = join(process.env.FAKE_GH_DIR, "gh-state.json");
 const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { pulls: [], calls: [] };
@@ -33,7 +37,7 @@ const refuse = (message) => (console.log(JSON.stringify({ message })), process.e
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 if (/^repos\/[^/]+\/[^/]+$/.test(path)) {
-  console.log(path.replace("repos/", ""));
+  out({ full_name: path.replace("repos/", "") });
 } else if (path.endsWith("/check-runs")) {
   out({ check_runs: JSON.parse(process.env.FAKE_CI ?? "[]") });
 } else if (path.endsWith("/pulls") && method === "GET") {
