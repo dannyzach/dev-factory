@@ -14,6 +14,70 @@
       "stage": "status",
       "from": "ready",
       "to": "specced"
+    },
+    {
+      "at": "2026-12-14T07:26:01.466Z",
+      "stage": "status",
+      "from": "specced",
+      "to": "building"
+    },
+    {
+      "at": "2026-12-14T07:26:27.830Z",
+      "stage": "build",
+      "round": 1,
+      "branch": "worktree-agent-af7f81d91eddc34ca",
+      "worktree": "/home/user/sandbox/.claude/worktrees/agent-af7f81d91eddc34ca"
+    },
+    {
+      "at": "2026-12-14T07:26:28.041Z",
+      "stage": "gate",
+      "pass": true,
+      "failed": []
+    },
+    {
+      "at": "2026-12-14T07:26:29.366Z",
+      "stage": "status",
+      "from": "building",
+      "to": "reviewing"
+    },
+    {
+      "at": "2026-12-14T07:26:43.880Z",
+      "stage": "grade",
+      "round": 1,
+      "grader": "simplicity",
+      "verdict": "PASS",
+      "feedback": "No findings; one-line guard in place, no duplicates."
+    },
+    {
+      "at": "2026-12-14T07:26:50.079Z",
+      "stage": "grade",
+      "round": 1,
+      "grader": "spec",
+      "verdict": "PASS",
+      "feedback": "All 3 criteria met; new test fails on base; 16 tests OK, 0 skipped."
+    },
+    {
+      "at": "2026-12-14T07:26:56.653Z",
+      "stage": "grade",
+      "round": 1,
+      "grader": "robustness",
+      "verdict": "PASS",
+      "feedback": "No important findings; minor: Cart.add accepts negatives, so summary/receipt raise later (matters for T-005 coupons)."
+    },
+    {
+      "at": "2026-12-14T07:27:04.486Z",
+      "stage": "approve",
+      "decision": "ESCALATE",
+      "reason": "Edits protected shop/money.py, used by every module."
+    },
+    {
+      "at": "2026-12-14T07:27:04.609Z",
+      "stage": "needs-human",
+      "from": "reviewing",
+      "to": "needs-human",
+      "note": "It changes the shared price-formatting file, which always needs your approval. After it, a negative amount stops the cart summary and receipt with an error instead of printing a wrong number. That would also block coupons shown as minus lines. All three graders passed it."
     }
-  ]
+  ],
+  "outcome": "needs-human",
+  "finishedAt": "2026-12-14T07:27:04.609Z"
 }
