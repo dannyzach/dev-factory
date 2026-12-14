@@ -352,3 +352,13 @@ test("review-due counts merged tickets since the last system review", () => {
   cli(sb, ["review-done"]);
   assert.equal(cli(sb, ["review-due"]).json.due, false);
 });
+
+test("preflight works in a single-branch clone that does not track the default branch", () => {
+  const sb = sandbox();
+  git(sb.work, "push", "--quiet", "origin", "session");
+  const clone = join(sb.dir, "cloud");
+  git(sb.dir, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", "session", `file://${sb.bare}`, clone);
+  moveMain(sb, { "src/late.txt": "late\n" });
+  const r = cli(sb, ["preflight"], { cwd: clone });
+  assert.equal(r.code, 0, r.out);
+});

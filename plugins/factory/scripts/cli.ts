@@ -385,7 +385,8 @@ function gh(args: string[]): { ok: boolean; out: string; json: any } {
 
 function fetchDefault(): string {
   const branch = config().defaultBranch;
-  const r = git(["fetch", "--quiet", "origin", branch], true);
+  // The explicit target makes this work in a single-branch clone (cloud sessions).
+  const r = git(["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], true);
   if (!r.ok) fail(`cannot fetch '${branch}' from origin:\n${r.out}`);
   return `origin/${branch}`;
 }
