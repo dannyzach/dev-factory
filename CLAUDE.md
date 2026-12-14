@@ -15,10 +15,10 @@ plugins/factory/
   .claude-plugin/plugin.json        the plugin manifest. No `version` field: each commit on main is a new version
   agents/                           the stations: spec-writer, architect, builder,
                                     evaluator, robustness, simplicity, approver
-  skills/                           init, add, board, run, approve, reject, improve
+  skills/                           init, design, add, board, run, approve, reject, improve
   hooks/hooks.json                  edit check and the builder's stop cord
   scripts/cli.mjs                    the deterministic half: ledger, gate, merge queue
-  templates/                        files that /factory:init copies into a project
+  templates/                        files that /factory:init and /factory:design copy into a project
   test/                             tests of the CLI (no network)
 ```
 

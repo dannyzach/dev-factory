@@ -40,8 +40,8 @@ A ticket stops and waits (`needs-human`) when:
 - its request is unclear, or needs a product decision;
 - the architect blocks its design twice;
 - it fails the gate or the graders twice;
-- it changes a protected (shared) file, touches a path in `alwaysEscalate`, deletes a file its spec does not
-  list, has a destructive database migration, or is larger than `maxDiffLines`;
+- it changes a protected (shared) file, touches a path in `alwaysEscalate`, changes the system
+  specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or is larger than `maxDiffLines`;
 - the approver sees a change to stored data, permissions, dependencies, or
   something the ticket did not ask for;
 - `merge.auto` is `false` (then each ticket waits for you).
@@ -69,6 +69,7 @@ finds the project's commands, asks what must always go to you, and writes
 
 | Command | What it does |
 |---|---|
+| `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n), or change it before a big feature. The architect reviews it, you approve it, then it files the tickets |
 | `/factory:add <title> [details]` | File a ticket |
 | `/factory:run [N \| id \| all]` | Run the line. It does not ask questions during the run |
 | `/factory:board` | All tickets by status, and the numbers |
@@ -99,6 +100,7 @@ factory/kaizen.md       the improvement backlog
 | `escalateProtected` | `true`: a change to a protected file always goes to you |
 | `alwaysEscalate` | Paths that always go to you |
 | `flowDocs` | Documents a builder may update outside its spec's file list |
+| `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. A change to it always goes to you |
 | `maxDiffLines` | Larger changes go to you (400) |
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
@@ -115,7 +117,7 @@ factory/kaizen.md       the improvement backlog
 | Spec | Goal and 3 to 6 criteria | The same, plus the file list, existing code to use, code to delete, line budget |
 | Gate | Checks pass, work committed | Also scope, protected files, line budget, tests added, no skipped tests |
 | Grading | One evaluator, against the spec | Three graders: spec, robustness, simplicity |
-| Design | None | An architect station: each feature spec, and the whole system every few merges |
+| Design | None | `/factory:design` writes the system specification before the tickets. An architect station reviews it, each feature spec, and the whole system every few merges |
 | Parallel safety | Conflicts found at merge | Tickets that share a file do not build together |
 | Improvement | A text file | Run records with each station's result, and `/factory:improve` |
 | Demo application | Included | Removed. This repository is only the plugin |

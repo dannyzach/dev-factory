@@ -19,7 +19,7 @@
 //   decide <text>                   record a numbered decision in factory/decisions.md
 //   answer <id> <text>              the owner's answer to a stopped ticket; it becomes ready again
 //   review-due | review-done        is the architect's system review due; record that it ran
-//   spec-check <id>                 is the spec complete enough to build? (JSON)
+//   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
@@ -57,6 +57,7 @@ const DEFAULTS = {
   alwaysEscalate: [".claude/", ".github/", "factory/config.json"],
   ignore: ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
   flowDocs: [],
+  systemSpec: "",
   maxDiffLines: 400,
   maxSkippedTests: 0,
   skippedPattern: "(\\d+) skipped",
@@ -235,6 +236,7 @@ function readSpec(mainRoot, id) {
   return {
     type: String(data.type || "feature"),
     files: Array.isArray(data.files) ? data.files : [],
+    requirements: Array.isArray(data.requirements) ? data.requirements : [],
     touches_protected: yes(data.touches_protected),
     no_test_needed: yes(data.no_test_needed),
     line_budget: data.line_budget !== undefined && data.line_budget !== "" && Number.isFinite(budget) ? budget : undefined,
@@ -259,10 +261,26 @@ function specCheck(id) {
     const hit = spec.files.filter((f) => matches(f, config().protected));
     if (hit.length && !spec.touches_protected)
       problems.push(`lists protected files but touches_protected is not yes: ${hit.join(", ")}`);
+    problems.push(...requirementProblems(spec.requirements));
   }
   const needsHuman = /## Needs human\n+\s*yes/i.test(spec?.text ?? "");
   console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, problems }, null, 2));
   process.exit(problems.length ? 1 : 0);
+}
+
+// Each requirement id that a spec names (FR-n, NFR-n, UC-n) must be in the
+// system specification that /factory:design writes.
+function requirementProblems(ids) {
+  if (!ids.length) return [];
+  const path = config().systemSpec;
+  if (!path) return ["the spec lists requirements, but factory/config.json has no 'systemSpec'"];
+  const file = join(root(), path);
+  if (!existsSync(file)) return [`the spec lists requirements, but ${path} does not exist`];
+  const text = readFileSync(file, "utf8");
+  return ids.flatMap((id) => {
+    if (!/^(FR|NFR|UC)-\d+$/.test(id)) return [`requirement ${id} is not an id of the form FR-n, NFR-n or UC-n`];
+    return new RegExp(`(^|[^A-Za-z0-9-])${id}(?![0-9])`, "m").test(text) ? [] : [`requirement ${id} is not in ${path}`];
+  });
 }
 
 // Tickets can build at the same time when no file is on two 'files' lists and
@@ -705,6 +723,7 @@ function escalationCheck(id, branch) {
     const [kind, path] = row.split("\t");
     if (kind.startsWith("D") && !(spec && matches(path, spec.files))) reasons.push(`deletes ${path}, which the spec does not list`);
     if (matches(path, cfg.alwaysEscalate)) reasons.push(`touches ${path}, which always goes to the owner`);
+    if (cfg.systemSpec && path === cfg.systemSpec) reasons.push(`changes the system specification ${path}, which only the owner approves`);
     if (cfg.escalateProtected && !kind.startsWith("A") && matches(path, cfg.protected)) reasons.push(`changes the shared file ${path}`);
     if (cfg.migrations && path.startsWith(cfg.migrations.path)) {
       if (!kind.startsWith("A")) reasons.push(`edits existing migration ${path}`);

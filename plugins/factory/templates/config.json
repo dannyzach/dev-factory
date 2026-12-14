@@ -15,6 +15,7 @@
   "escalateProtected": true,
   "alwaysEscalate": [".claude/", ".github/", "factory/config.json"],
   "flowDocs": ["docs/modules.md"],
+  "systemSpec": "",
   "ignore": ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
   "maxDiffLines": 400,
   "maxSkippedTests": 0,

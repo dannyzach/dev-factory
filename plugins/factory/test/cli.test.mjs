@@ -363,6 +363,42 @@ test("escalation-check sends a change to a shared (protected) file to the owner"
   assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the shared file src/shared.txt"]);
 });
 
+// ---------- the system specification (/factory:design) ----------
+
+const SYSTEM_SPEC = "# System\n\n## Requirements\n- **FR-1** Users can log in.\n- **NFR-2** A page loads in 1 s.\n- **UC-3** The owner files a ticket.\n- **FR-10** Search.\n";
+
+test("spec-check: each requirement id in a spec must exist in the system spec", () => {
+  const sb = sandbox({ systemSpec: "docs/system-spec.md" });
+  write(sb.work, "docs/system-spec.md", SYSTEM_SPEC);
+  const good = ticketWithSpec(sb, "Known ids", `${SPEC}\nrequirements:\n  - FR-1\n  - NFR-2\n  - UC-3`);
+  assert.equal(cli(sb, ["spec-check", good]).code, 0, cli(sb, ["spec-check", good]).out);
+  const none = ticketWithSpec(sb, "No ids", SPEC);
+  assert.equal(cli(sb, ["spec-check", none]).code, 0);
+  const bad = ticketWithSpec(sb, "Unknown ids", `${SPEC}\nrequirements:\n  - FR-1\n  - FR-7\n  - XX-1`);
+  const r = cli(sb, ["spec-check", bad]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.json.problems, [
+    "requirement FR-7 is not in docs/system-spec.md",
+    "requirement XX-1 is not an id of the form FR-n, NFR-n or UC-n",
+  ]);
+});
+
+test("spec-check: requirements need a system spec in the config and on disk", () => {
+  const noKey = sandbox();
+  const a = ticketWithSpec(noKey, "No key", `${SPEC}\nrequirements:\n  - FR-1`);
+  assert.deepEqual(cli(noKey, ["spec-check", a]).json.problems, ["the spec lists requirements, but factory/config.json has no 'systemSpec'"]);
+  const noFile = sandbox({ systemSpec: "docs/system-spec.md" });
+  const b = ticketWithSpec(noFile, "No file", `${SPEC}\nrequirements:\n  - FR-1`);
+  assert.deepEqual(cli(noFile, ["spec-check", b]).json.problems, ["the spec lists requirements, but docs/system-spec.md does not exist"]);
+});
+
+test("escalation-check sends a change to the system spec to the owner", () => {
+  const sb = sandbox({ systemSpec: "docs/system-spec.md" });
+  const id = ticketWithSpec(sb, "Change the system", "files:\n  - docs/system-spec.md\nno_test_needed: yes\nline_budget: 0");
+  const { branch } = build(sb, id, { "docs/system-spec.md": SYSTEM_SPEC });
+  assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the system specification docs/system-spec.md, which only the owner approves"]);
+});
+
 // ---------- a computer without the gh tool ----------
 
 const NO_LOGIN = { FACTORY_NO_GH: "1", GH_TOKEN: "", GITHUB_TOKEN: "", GIT_CONFIG_GLOBAL: join(here, "no-such-file"), GIT_CONFIG_NOSYSTEM: "1" };

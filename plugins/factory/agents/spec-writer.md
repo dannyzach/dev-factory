@@ -12,7 +12,8 @@ the graders. A builder with no other context must be able to build from it.
 ## Steps
 
 1. Read `factory/tickets/<id>.md`, `CLAUDE.md`, `factory/decisions.md`, and
-   `docs/modules.md` if it exists. A decision is binding.
+   `docs/modules.md` if it exists. A decision is binding. If
+   `factory/config.json` has `systemSpec`, read that file too.
 2. Find the code the ticket touches. Search before you plan new code: if a
    function already does the job, the spec names it. Use Bash only to read
    (`git log`, `git grep`, `ls`).
@@ -30,6 +31,8 @@ files:
 touches_protected: no   # yes when a file above is in `protected` in factory/config.json
 no_test_needed: no      # yes only for changes with no behaviour (text, config, deletion)
 line_budget: 0          # the most net new code lines. Tests and .md files do not count.
+requirements:           # the system spec ids this ticket implements (FR-n, NFR-n, UC-n). Leave empty if none.
+  - FR-1
 ---
 
 # <id>: <title>
@@ -69,6 +72,10 @@ no
   keeps a system specification or a module list that this change makes
   untrue, list that file too and say the edit in "Changes".
 - `line_budget` is a hard limit. Estimate honestly, then add a quarter.
+- `requirements`: copy the ids that the ticket names. Add an id only if the
+  system spec has it. `factory spec-check` refuses an id that is not there.
+  If the ticket needs behaviour that no requirement describes, write
+  `needs human, not in the system spec: <what>`: run `/factory:design` first.
 - One ticket is one change. If the ticket holds two features, spec the first
   and write `needs human, split: <the second part>`.
 - Write "Needs human: yes, <question>" when the ticket is unclear in a way
