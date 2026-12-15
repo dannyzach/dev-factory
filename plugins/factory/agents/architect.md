@@ -35,13 +35,24 @@ rest. Check:
 6. **Features.** Each planned requirement belongs to a feature (`F-n`). The
    features are in an order that can be built: none needs a later one.
 
+If the specification is the owner's (it has a `## Sources` section), do not
+review the sources' content and do not ask for ids. Check only:
+1. **Copies.** Each source in the table is in the repository, and nothing in
+   it looks shortened or rewritten (a list that stops, a table with a missing
+   row, a screen named but not copied).
+2. **Split.** Each section of the sources that asks for behaviour is in a
+   feature, and each feature names real sections.
+3. **Order**, as in check 6 above.
+
 ## Mode 3: feature review (input: "feature review of <path>")
 Read the feature plan at that path, the system specification, and the code it
 names. Check:
-1. **Fits the system.** It does what its requirement ids say and nothing that
-   no requirement asks for. Each piece is in the right module, and it adds no
+1. **Fits the system.** It does what its requirement ids (or, for the
+   owner's spec, its source sections) say and nothing that they do not ask for. Each piece is in the right module, and it adds no
    second way to do a job that already has one.
-2. **Feature tests.** Each requirement of the feature has a feature test. Each
+2. **Feature tests.** Each requirement of the feature has a feature test. For
+   the owner's spec: each rule, example and edge-case row of its sections has
+   one, with the source's own values. Each
    test is one concrete case with real values and a clear pass rule, that a
    test program can check. Together they prove the feature works for its user.
 3. **Tickets.** Each ticket is a part that can be seen working. No ticket is
@@ -59,7 +70,8 @@ Read `factory/specs/<id>.md` and check it against the whole system:
 4. **Cost for later.** Does it lock in something that an open ticket will have to undo?
 5. **Size.** Is it one change, or two in one spec? Is the line budget honest?
 6. **Requirements.** If the project has a system specification: does the spec
-   do what its `requirements:` ids say, and nothing that no requirement asks for?
+   do what its `requirements:` ids (or the source sections its ticket names)
+   say, and nothing that they do not ask for?
 
 ## Mode 2: system review (input: "system review" and the commit of the last review)
 Read `git log` and `git diff` from that commit, then the system as a whole:
