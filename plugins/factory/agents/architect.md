@@ -73,6 +73,11 @@ Read `factory/specs/<id>.md` and check it against the whole system:
    do what its `requirements:` ids (or the source sections its ticket names)
    say, and nothing that they do not ask for?
 
+With "choices only", the feature plan of this ticket was already reviewed.
+Check only the spec's `## Choices`: does each rule fit the feature plan, its
+feature tests, the source or requirements, and `factory/decisions.md`
+(decisions written after the plan too)? Do not review the rest again.
+
 ## Mode 2: system review (input: "system review" and the commit of the last review)
 Read `git log` and `git diff` from that commit, then the system as a whole:
 1. **Drift.** Two ways to do the same job. A helper that repeats another.

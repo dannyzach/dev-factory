@@ -65,9 +65,12 @@ Prompt: `Write the spec for <id>.` Then, for each ticket:
    - `needsHuman` is true: `factory set <id> needs-human "<the question from the spec>"`. Drop the ticket.
    - `ok` is false: send the problems to a new spec-writer one time. If it
      still fails: `factory set <id> needs-human "spec incomplete: <problems>"`.
-2. Architect review, when `architect.specReview` is `always`, or is
-   `features` and the spec's type is `feature`: launch one `factory:architect`
-   per spec in the same message. Prompt: `Spec review for <id>.`
+2. Architect review, as `spec-check` says in `architect`: `full`, `choices`
+   or `none`. A ticket of an approved feature plan gets only `choices`: the
+   architect reviewed the plan, so only the rules the spec adds are new. With
+   `none`, skip this step. Otherwise launch one `factory:architect` per spec
+   in the same message. Prompt: `Spec review for <id>.`, and for `choices`:
+   `Spec review for <id>, choices only.`
    - BLOCK: send the BLOCK findings to a new spec-writer one time, run
      `spec-check` and the architect again. Still BLOCK:
      `factory set <id> needs-human "architect: <finding in one plain sentence>"`.

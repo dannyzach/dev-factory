@@ -110,7 +110,7 @@ factory/kaizen.md       the improvement backlog
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
 | `merge.ci` | `required`: wait for GitHub CI on the pull request. `none`: the line's own checks decide |
-| `architect.specReview`, `architect.systemReviewEvery` | `features` / `always` / `never`. System review every N merges (3) |
+| `architect.specReview`, `architect.systemReviewEvery` | `features` / `always` / `never`. With `features`, a ticket of an approved feature plan gets only its spec's new rules (`## Choices`) reviewed, and none if there are none. System review every N merges (3) |
 
 ## What changed from the original
 

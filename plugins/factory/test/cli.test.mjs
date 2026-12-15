@@ -215,6 +215,32 @@ test("spec-check finds an incomplete spec", () => {
   assert.equal(r.json.problems.length, 3, r.out); // budget, criterion without a check, protected not declared
 });
 
+test("spec-check says how much the architect reviews: full, only the spec's choices, or none", () => {
+  const sb = sandbox();
+  write(sb.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
+  const spec = (id, type, choices) => write(sb.work, `factory/specs/${id}.md`,
+    `---\nid: ${id}\ntype: ${type}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n${choices === undefined ? "" : `\n## Choices\n${choices}\n`}\n## Needs human\nno\n`);
+  const level = (id) => cli(sb, ["spec-check", id]).json.architect;
+  const planned = cli(sb, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
+  spec(planned, "feature", "None");
+  assert.equal(level(planned), "none");
+  spec(planned, "feature", "- An end date alone means from today. Example: 'until 24.12' is 15.12-24.12.");
+  assert.equal(level(planned), "choices");
+  spec(planned, "feature", undefined);
+  assert.equal(level(planned), "full");
+  const loose = cli(sb, ["add", "--title", "b"]).out.trim();
+  spec(loose, "feature", "None");
+  assert.equal(level(loose), "full");
+  spec(loose, "defect", "None");
+  assert.equal(level(loose), "none");
+
+  const always = sandbox({ architect: { specReview: "always" } });
+  write(always.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
+  const id = cli(always, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
+  write(always.work, `factory/specs/${id}.md`, `---\nid: ${id}\ntype: feature\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n\n## Choices\nNone\n\n## Needs human\nno\n`);
+  assert.equal(cli(always, ["spec-check", id]).json.architect, "full");
+});
+
 test("overlap defers a ticket that shares a file or a second ticket on protected files", () => {
   const sb = sandbox();
   const a = ticketWithSpec(sb, "A", "files:\n  - src/app.txt\ntouches_protected: yes\nline_budget: 5");
