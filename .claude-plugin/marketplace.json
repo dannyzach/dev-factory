@@ -6,7 +6,7 @@
     {
       "name": "factory",
       "source": "./plugins/factory",
-      "description": "Tickets in, tested code out: specs, architect review, parallel builds in git worktrees, a gate script, three independent graders, an approval gate and a pull-request merge queue."
+      "description": "Tickets in, tested code out: specs, architect review, parallel builds in git worktrees, a gate script, Anthropic's /simplify and /code-review that fix the code, two graders, an approval gate and a pull-request merge queue."
     }
   ]
 }

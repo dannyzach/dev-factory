@@ -1,5 +1,5 @@
 ---
-description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, checks them with a gate script and three graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
+description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, simplifies them with /simplify, fixes them with /code-review, checks them with a gate script and two graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
 argument-hint: "[N | ticket-id | all]"
 allowed-tools: Bash(node *)
 disable-model-invocation: true
@@ -21,15 +21,20 @@ ticket that needs the owner is parked as `needs-human`, and the line goes on
 with the other tickets.
 
 ```
-ready -> spec -> architect -> build -> gate -> 3 graders -> approve -> merge queue -> merged
-                                ^        |         |
-                                +--------+- FAIL --+   (a fresh builder, at most maxRounds builds)
+ready -> spec -> architect -> build -> gate -> /simplify -> /code-review --fix -> gate -> 2 graders -> approve -> merge queue -> merged
+                                ^        |                            |              |         |
+                                +--------+----------- FAIL -----------+--------------+---------+   (a fresh builder, at most maxRounds builds)
 ```
 
 The deterministic steps go through the `factory` command (above). The stations are
 this plugin's subagents: `factory:spec-writer`, `factory:architect`,
 `factory:builder`, `factory:evaluator`, `factory:robustness`,
-`factory:simplicity`, `factory:approver`.
+`factory:approver`. Two stations use Anthropic's own skills `/simplify` and
+`/code-review`, each run by a `general-purpose` agent.
+
+These skills work on the current directory unless they are told otherwise.
+A ticket's work is in its worktree, so every prompt to them names the
+worktree's absolute path and says to run each git command with `git -C <path>`.
 
 By starting this skill the owner asked for, and authorizes, what the
 `factory` command does: it pushes ticket branches named `factory/<id>`,
@@ -45,7 +50,7 @@ Run `factory preflight`. If it fails, print the problems in plain words and
 stop. Read `factory/config.json` once for `maxParallel`, `maxRounds` and `architect`.
 
 ### 2. Pick work
-Run `factory next <N>` (or use the named ticket). If nothing comes back, go to step 10.
+Run `factory next <N>` (or use the named ticket). If nothing comes back, go to step 11.
 Tickets that come back as `specced` already have a spec: they skip step 3.
 
 ### 3. Spec station (parallel)
@@ -69,7 +74,7 @@ Then `factory commit-ledger "factory: specs for <ids>"`, so each worktree starts
 ### 4. Choose what builds together
 Run `factory overlap <id> <id> ...` with all specced tickets of this run.
 Build the `parallel` list now, at most `maxParallel`. The `deferred` tickets
-stay `specced` and wait for the next wave (step 9).
+stay `specced` and wait for the next wave (step 10).
 
 ### 5. Build station (parallel)
 Run `factory set <id> building` for each ticket, then launch one
@@ -91,23 +96,70 @@ From each report, record: `factory log <id> build '{"round":<r>,"branch":"<b>","
 
 Then run the gate yourself: `factory gate <id> <worktree>`. It prints `base`
 (the commit where the builder's work starts) and one result per check.
-- exit 0: go to step 6.
+- exit 0: go to step 6. (After step 6: go to step 7.)
 - exit 1, or the report says `IMPOSSIBLE`: this build failed. If the ticket
   has builds left (fewer than `maxRounds`), go back to step 5 with a fresh
   builder and the failed checks as feedback. An `IMPOSSIBLE` note means the
   spec is wrong, not the build: `factory set <id> needs-human "<why, in plain words>"`.
   With no builds left: `factory set <id> needs-human "failed the gate <maxRounds> times: <checks>"`.
 
-### 6. Grading station (parallel)
-Run `factory set <id> reviewing`. For each ticket that passed the gate,
-launch its three graders, all in a single message: `factory:evaluator`,
-`factory:robustness`, `factory:simplicity`. Prompt for each: the ticket id,
-the worktree path, the `base` commit from the gate, and (for the evaluator)
-the evidence folder `<absolute path of this repo>/factory/evidence/<id>/`.
+### 6. Simplify and code-review station (parallel per ticket)
+Both skills change the code in the worktree, so for one ticket they run one
+after the other: first simplify, then code review. Different tickets run in
+parallel. For each ticket that passed the gate, launch one `general-purpose`
+agent, all in a single message. Prompt:
 
-Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness|simplicity","verdict":"PASS|FAIL","feedback":"<short>"}'`
+```
+Invoke the Skill tool with skill "simplify" and apply what it says.
+The code to simplify is the change in the git worktree <absolute worktree path>:
+git -C <path> diff <base>..HEAD. Run every command with git -C <path> or
+cd <path> && ..., and give that path to each agent you start. Change only
+files that this diff already changes. Then run <commands.check> in <path>.
+If it passes, commit there with the message "<id>: simplify". If it fails,
+undo your changes (git -C <path> checkout -- .) and say so.
+Reply: SIMPLIFY: <changed | nothing to change | undone>, and one line on what changed.
+```
 
-- All three PASS: go to step 7.
+Record: `factory log <id> simplify '{"round":<r>,"result":"<changed|nothing|undone>","notes":"<short>"}'`.
+
+When it is done, launch one more `general-purpose` agent for the ticket. Prompt:
+
+```
+Invoke the Skill tool with skill "code-review", args:
+"medium --fix <absolute worktree path> (a git repository: review the diff
+git -C <path> diff <base>..HEAD there, not the current directory)".
+Do not pass --comment and post nothing. Run every command with git -C <path>
+or cd <path> && ..., and give that path to each agent you start.
+A finding is important only if this diff made the bug or made it worse, and
+it happens in normal use. A bug that was there before and this diff did not
+make worse is pre-existing: do not fix it, only list it. Fix only important
+findings. After the fixes, run <commands.check> in <path>. If it passes, commit there
+with the message "<id>: code-review fixes". If it fails, undo your changes
+(git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
+Reply with one JSON block:
+{"result":"fixed|clean|undone","findings":["<file:line: what, important, pre-existing or nit>"]}
+```
+
+Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undone>","findings":"<short>"}'`.
+- Pre-existing findings never send a ticket back. List them in the report
+  to the owner, so the owner can file tickets for them.
+- `undone` with an important finding: the bug is still there. Do not go to
+  step 7. Handle it like a FAIL there (see the rules at the end of step 7),
+  with the important findings as the feedback.
+- Otherwise, if simplify or code review changed code, run the gate again:
+  `factory gate <id> <worktree>`, with the same rules as in step 5. The
+  graders in step 7 then check the code with these fixes in it.
+
+### 7. Review station (parallel)
+Run `factory set <id> reviewing`. For each ticket, launch two graders,
+all in a single message. They change no file:
+- `factory:evaluator` and `factory:robustness`. Prompt for each: the ticket
+  id, the worktree path, the `base` commit from the gate, and (for the
+  evaluator) the evidence folder `<absolute path of this repo>/factory/evidence/<id>/`.
+
+Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","verdict":"PASS|FAIL","feedback":"<short>"}'`
+
+- Both PASS: go to step 8.
 - One or more FAIL: if the ticket has builds left, go back to step 5 with a
   fresh builder, `CONTINUE FROM` its branch, and the feedback of each grader
   that failed (important findings only, word for word). With no builds left:
@@ -115,7 +167,7 @@ Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness|sim
 
 Do not weigh the graders' findings and do not overrule a FAIL.
 
-### 7. Approval gate
+### 8. Approval gate
 For each ticket that passed, first run `factory escalation-check <id> <branch>`.
 - `mustEscalate` is true: these rules are not yours or an agent's to override.
   `factory log <id> approve '{"decision":"ESCALATE","reason":"<the reasons>"}'`, then
@@ -125,7 +177,7 @@ For each ticket that passed, first run `factory escalation-check <id> <branch>`.
   - ESCALATE: `factory set <id> needs-human "<reason>"`.
   - MERGE: `factory set <id> approved`.
 
-### 8. Merge queue (one at a time)
+### 9. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.
 It brings the latest default branch into the ticket branch, runs the checks
 again if something came in, pushes, opens the pull request, waits for CI when
@@ -135,17 +187,17 @@ the project requires it, and merges.
   `factory set <id> building`, and go back to step 5 for this ticket with
   `CONTINUE FROM: <branch>` and the feedback "Merge conflict with the latest
   default branch. Merge `origin/<default branch>`, resolve, run the checks."
-  It then passes the gate, the graders and the approver again.
+  It then passes the gate, simplify, code review, the graders and the approver again.
   Otherwise `factory set <id> needs-human "merge conflict"`.
 - exit 4 (checks or CI failed): the same as exit 3, with the failure text as feedback.
 - exit 5 (push, pull request or CI could not run): `factory set <id> needs-human "<detail>"`.
 
-### 9. Next wave
+### 10. Next wave
 If tickets of this run are still `specced` (deferred in step 4), or the run
 is `all` or has not reached N, go back to step 2. A ticket whose
 dependencies merged in this run is now ready.
 
-### 10. Close out
+### 11. Close out
 1. Run `factory review-due`. If `due` is true, launch one `factory:architect`.
    Prompt: `System review. Last review commit: <lastReviewCommit or "none">.`
    File each BLOCK finding as a ticket:
@@ -169,6 +221,7 @@ Waiting for you (<n>):
     Your choice: <what each answer does>. I recommend: <one option, and why>.
     To answer: /factory:approve <id>   or   /factory:reject <id> <reason>   or   /factory:approve <id> <your answer to the question>
 Not started (<n>): <ids, and why>
+Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
 ```
 
 No more than that. If a tool to send a push notification is available, send

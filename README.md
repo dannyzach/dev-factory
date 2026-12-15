@@ -2,7 +2,8 @@
 
 A Claude Code plugin that builds software from tickets with agents. You file
 tickets. The line writes a spec for each, builds them in parallel, checks
-each build with a script and three independent graders, and merges what
+each build with a script, cleans and fixes it with Anthropic's `/simplify` and
+`/code-review`, checks it with two independent graders, and merges what
 passes through pull requests. You get a short report, and only the tickets
 that need a decision wait for you.
 
@@ -15,9 +16,9 @@ It started as a fork of
 ## The line
 
 ```
-ticket -> spec -> architect -> build -> gate -> 3 graders -> approve -> merge queue -> merged
-                                 ^        |         |
-                                 +--------+- FAIL --+     at most 2 builds, then it waits for you
+ticket -> spec -> architect -> build -> gate -> /simplify -> /code-review --fix -> gate -> 2 graders -> approve -> merge queue -> merged
+                                 ^        |                                          |          |
+                                 +--------+------------------ FAIL ------------------+----------+   at most 2 builds, then it waits for you
 ```
 
 | Station | Who | What it does |
@@ -26,7 +27,9 @@ ticket -> spec -> architect -> build -> gate -> 3 graders -> approve -> merge qu
 | Architect | `architect` agent, read-only | Is this the right design for the whole system? PASS or BLOCK. Also reviews the whole system every few merges |
 | Build | `builder` agent, in its own git worktree | Builds one ticket. Many builders run at the same time |
 | Gate | the `factory` script | Scope (only the files in the spec), protected files, line budget, tests added, checks pass, no skipped tests |
-| Graders | three read-only agents, in parallel | `evaluator`: does it meet the spec? `robustness`: how does it fail in real use? `simplicity`: duplicates, old code left, patches |
+| Simplify | Anthropic's `/simplify` skill, in the ticket's worktree | Removes duplicates, old code and needless code from the change |
+| Code review | Anthropic's `/code-review --fix`, in the ticket's worktree | Finds bugs in the change and fixes them. If the checks then fail, it undoes its fixes and the ticket goes back to a builder. Then the gate runs again |
+| Review | two graders in parallel, read-only | `evaluator`: does it meet the spec? `robustness`: how does it fail in real use? They also check the code-review fixes |
 | Approve | `approver` agent + rules in the script | Merge alone, or send to the owner |
 | Merge queue | the `factory` script | One at a time: bring in the default branch, run checks again, push, pull request, CI, merge |
 
@@ -39,7 +42,7 @@ A ticket stops and waits (`needs-human`) when:
 
 - its request is unclear, or needs a product decision;
 - the architect blocks its design twice;
-- it fails the gate or the graders twice;
+- it fails the gate or the reviewers twice;
 - it changes a protected (shared) file, touches a path in `alwaysEscalate`, changes the system
   specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or is larger than `maxDiffLines`;
 - the approver sees a change to stored data, permissions, dependencies, or
@@ -116,7 +119,7 @@ factory/kaizen.md       the improvement backlog
 | Scripts | TypeScript + bash hooks + `jq` | One plain JavaScript file, Node 18+, no other tools |
 | Spec | Goal and 3 to 6 criteria | The same, plus the file list, existing code to use, code to delete, line budget |
 | Gate | Checks pass, work committed | Also scope, protected files, line budget, tests added, no skipped tests |
-| Grading | One evaluator, against the spec | Three graders: spec, robustness, simplicity |
+| Grading | One evaluator, against the spec | `/simplify` and `/code-review --fix`, then two graders: spec, robustness |
 | Design | None | `/factory:design` writes the system specification before the tickets. An architect station reviews it, each feature spec, and the whole system every few merges |
 | Parallel safety | Conflicts found at merge | Tickets that share a file do not build together |
 | Improvement | A text file | Run records with each station's result, and `/factory:improve` |
