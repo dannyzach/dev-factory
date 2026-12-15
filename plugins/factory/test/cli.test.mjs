@@ -106,6 +106,49 @@ test("gate ignores ledger commits and other merged work on the line", () => {
   assert.equal(cli(sb, ["gate", id, worktree]).json.checks.find((c) => c.check === "scope").pass, true);
 });
 
+test("gate runs the setup command once in a new worktree, and a failed setup fails the gate", () => {
+  const sb = sandbox({ commands: { setup: "mkdir -p .factory && echo run >> .factory/setup-runs", check: "test -f .factory/setup-runs" } });
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  assert.equal(cli(sb, ["gate", id, worktree]).code, 0);
+  assert.equal(cli(sb, ["gate", id, worktree]).code, 0);
+  assert.equal(readFileSync(join(worktree, ".factory", "setup-runs"), "utf8"), "run\n");
+
+  const bad = sandbox({ commands: { setup: "exit 7", check: "true" } });
+  const id2 = ticketWithSpec(bad, "Add a line", SPEC);
+  const built = build(bad, id2, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const r = cli(bad, ["gate", id2, built.worktree]);
+  assert.equal(r.code, 1);
+  assert.equal(checksOf(r.json).setup, false);
+});
+
+test("tokens sums each logged agent and the helpers it started, per step", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const claude = join(sb.dir, "claude");
+  const agents = join(claude, "projects", "-repo", "session-1", "subagents");
+  mkdirSync(agents, { recursive: true });
+  const usage = (input, write, read, output) => ({ input_tokens: input, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: output });
+  const agent = (aid, parent, messages) => {
+    writeFileSync(join(agents, `agent-${aid}.meta.json`), JSON.stringify(parent ? { parentAgentId: parent } : {}));
+    writeFileSync(join(agents, `agent-${aid}.jsonl`), messages.map(([mid, u]) => JSON.stringify({ type: "assistant", message: { id: mid, usage: u } })).join("\n") + "\n");
+  };
+  agent("abuild", "", [["m1", usage(10, 100, 1000, 5)], ["m1", usage(10, 100, 1000, 5)], ["m2", usage(1, 0, 2000, 20)]]);
+  agent("areview", "", [["m3", usage(2, 50, 500, 10)]]);
+  agent("ahelper", "areview", [["m4", usage(3, 30, 300, 7)]]);
+  cli(sb, ["log", id, "build", JSON.stringify({ round: 1, agent: "abuild" })]);
+  cli(sb, ["log", id, "code-review", JSON.stringify({ round: 1, agent: "areview" })]);
+  cli(sb, ["log", id, "grade", JSON.stringify({ round: 1, agent: "agone" })]);
+  const r = cli(sb, ["tokens", id], { env: { CLAUDE_CONFIG_DIR: claude } });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.json.steps, [
+    { step: "build", round: 1, agents: 1, input: 11, cacheWrite: 100, cacheRead: 3000, output: 25 },
+    { step: "code-review", round: 1, agents: 2, input: 5, cacheWrite: 80, cacheRead: 800, output: 17 },
+  ]);
+  assert.deepEqual(r.json.total, { agents: 3, input: 16, cacheWrite: 180, cacheRead: 3800, output: 42 });
+  assert.deepEqual(r.json.missing, ["agone"]);
+});
+
 test("lines counts added and removed lines for each step and round", () => {
   const sb = sandbox();
   const id = ticketWithSpec(sb, "Add lines", SPEC);

@@ -23,6 +23,7 @@
 //   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
+//   tokens <id>                     tokens used by each logged agent and the helpers it started, per step (JSON)
 //   lines <id> <worktree>           lines added and removed by each step (build, simplify, code review) and round (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
 //   merge <id> <branch>             the merge queue: push, pull request, CI, merge
@@ -33,6 +34,7 @@
 //
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -452,6 +454,21 @@ function worktreeOf(branch) {
 
 // Runs the project's check command and fails it when tests were skipped: a
 // suite that skips its tests (no database, missing key) proves nothing.
+// A new worktree has no installed dependencies (.venv, node_modules): they are
+// not in git. The gate runs the setup command once per worktree, so a build is
+// never lost because a builder did not install them.
+function runSetup(worktree, cfg) {
+  const command = cfg.commands.setup;
+  if (!command || command === "true") return { ok: true, detail: "no setup command" };
+  const marker = join(worktree, ".factory", "setup-done");
+  if (existsSync(marker)) return { ok: true, detail: "already set up" };
+  const r = shell(command, worktree);
+  if (!r.ok) return { ok: false, detail: `'${command}' failed:\n${r.out.split("\n").slice(-15).join("\n")}` };
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, `${now()}\n`);
+  return { ok: true, detail: "set up" };
+}
+
 function runCheck(cwd, cfg) {
   const r = shell(cfg.commands.check, cwd);
   const tail = r.out.split("\n").slice(-15).join("\n");
@@ -726,7 +743,9 @@ function gateChecks(mainRoot, worktree, id, withCheck) {
   addCheck("tests_added", testLines > 0 || spec.no_test_needed, `${testLines} test lines added`);
 
   if (withCheck) {
-    const r = runCheck(worktree, cfg);
+    const setup = runSetup(worktree, cfg);
+    addCheck("setup", setup.ok, setup.detail);
+    const r = setup.ok ? runCheck(worktree, cfg) : { ok: false, detail: "not run: the setup failed" };
     addCheck("check", r.ok, r.detail);
   }
   return { pass: checks.every((c) => c.pass), base, checks };
@@ -772,6 +791,100 @@ function lines(id, worktree) {
   }
   appendEvent(getTicket(id), "lines", { steps, total });
   console.log(JSON.stringify({ id, steps, total }, null, 2));
+}
+
+// Tokens used by each step. The run logs the id of each agent it starts
+// ("agent" in the event). Claude Code keeps each agent's messages in
+// <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl, and the
+// helpers an agent starts in the same folder, with parentAgentId in their
+// .meta.json. An agent whose file is not found is listed in 'missing'.
+function tokens(id) {
+  if (!id) fail("usage: factory tokens <id>");
+  const t = getTicket(id);
+  const events = readRun(t).events.filter((e) => typeof e.agent === "string" && e.agent);
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+  const list = (dir) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  const folders = new Map();
+  for (const project of list(projects))
+    for (const session of list(join(projects, project))) {
+      const dir = join(projects, project, session, "subagents");
+      for (const name of list(dir)) {
+        const m = name.match(/^agent-(.+)\.jsonl$/);
+        if (m) folders.set(m[1], dir);
+      }
+    }
+  const children = new Map();
+  const childrenIn = (dir) => {
+    if (children.has(dir)) return children.get(dir);
+    const map = new Map();
+    for (const name of list(dir).filter((n) => n.endsWith(".meta.json"))) {
+      let parent = "";
+      try {
+        parent = JSON.parse(readFileSync(join(dir, name), "utf8")).parentAgentId ?? "";
+      } catch {
+        parent = "";
+      }
+      if (parent) map.set(parent, [...(map.get(parent) ?? []), name.slice("agent-".length, -".meta.json".length)]);
+    }
+    children.set(dir, map);
+    return map;
+  };
+  const usageOf = (aid, dir) => {
+    const byMessage = new Map();
+    let n = 0;
+    for (const line of readFileSync(join(dir, `agent-${aid}.jsonl`), "utf8").split("\n")) {
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (e.type === "assistant" && e.message?.usage) byMessage.set(e.message.id ?? `line-${n++}`, e.message.usage);
+    }
+    return [...byMessage.values()];
+  };
+  const zero = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+  const add = (sum, u) => {
+    sum.input += u.input_tokens ?? 0;
+    sum.cacheWrite += u.cache_creation_input_tokens ?? 0;
+    sum.cacheRead += u.cache_read_input_tokens ?? 0;
+    sum.output += u.output_tokens ?? 0;
+  };
+  const steps = [];
+  const total = { agents: 0, ...zero() };
+  const missing = [];
+  const seen = new Set();
+  for (const e of events) {
+    if (seen.has(e.agent)) continue;
+    seen.add(e.agent);
+    const dir = folders.get(e.agent);
+    if (!dir) {
+      missing.push(e.agent);
+      continue;
+    }
+    const round = e.round ?? null;
+    let entry = steps.find((s) => s.step === e.stage && s.round === round);
+    if (!entry) steps.push((entry = { step: e.stage, round, agents: 0, ...zero() }));
+    for (let todo = [e.agent]; todo.length; ) {
+      const aid = todo.shift();
+      if (!folders.has(aid)) continue;
+      entry.agents += 1;
+      total.agents += 1;
+      for (const u of usageOf(aid, folders.get(aid))) {
+        add(entry, u);
+        add(total, u);
+      }
+      todo.push(...(childrenIn(dir).get(aid) ?? []));
+    }
+  }
+  appendEvent(t, "tokens", { steps, total, missing });
+  console.log(JSON.stringify({ id, steps, total, missing }, null, 2));
 }
 
 function escalationCheck(id, branch) {
@@ -1096,6 +1209,9 @@ switch (command) {
     break;
   case "gate":
     gate(rest[0], rest[1], rest.slice(2));
+    break;
+  case "tokens":
+    tokens(rest[0]);
     break;
   case "lines":
     lines(rest[0], rest[1]);
