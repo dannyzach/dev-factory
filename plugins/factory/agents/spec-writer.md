@@ -57,6 +57,10 @@ One or two sentences. What the user can do or see after this, that they cannot n
 ## Code to delete
 What this change replaces. The builder removes it in the same change. "None" if nothing.
 
+## Choices
+Each rule this spec sets that no requirement, source or decision gives, one
+line each with an example. "None" if nothing.
+
 ## Needs human
 no
 ```

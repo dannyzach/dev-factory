@@ -2,7 +2,6 @@
 description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, simplifies them with /simplify, fixes them with /code-review, checks them with a gate script and two graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
 argument-hint: "[F-n | N | ticket-id | all]"
 allowed-tools: Bash(node *)
-disable-model-invocation: true
 ---
 
 # The factory line
@@ -18,7 +17,7 @@ judge code yourself. You move tickets between stations, give each station
 what it needs, record what happened, and park a ticket when a rule says so.
 The owner is not at the computer. Do not ask questions during the run: a
 ticket that needs the owner is parked as `needs-human`, and the line goes on
-with the other tickets.
+with the other tickets. The owner answers at the end, in the chat.
 
 ```
 ready -> spec -> architect -> build -> gate -> /simplify -> /code-review --fix -> gate -> 2 graders -> approve -> merge queue -> merged
@@ -181,6 +180,9 @@ For each ticket that passed, first run `factory escalation-check <id> <branch>`.
 
 ### 9. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.
+After each merge, record each line of the spec's `## Choices` section with
+`factory decide "<id>: <choice> (made in the spec, passed by the graders)"`.
+They go in the report as information, not as a question.
 It brings the latest default branch into the ticket branch, runs the checks
 again if something came in, pushes, opens the pull request, waits for CI when
 the project requires it, and merges.
@@ -223,13 +225,27 @@ Merged (<n>): <id> <title>, ...
 Waiting for you (<n>):
   <id> <title>
     Why it stopped: <one plain sentence>
-    Your choice: <what each answer does>. I recommend: <one option, and why>.
-    To answer: /factory:approve <id>   or   /factory:reject <id> <reason>   or   /factory:approve <id> <your answer to the question>
+    Your choice: <what each answer does, as A, B, ...>. I recommend: <one option, and why>.
 Not started (<n>): <ids, and why>
 Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
+Recorded as decisions (<n>): <D-id>: <choice>. Say so if one is wrong.
+<one question: "Merge T-002?" or "T-003: A or B?">
 ```
 
-No more than that. If a tool to send a push notification is available, send
+No more than that. Never ask the owner to type a command.
+
+## When the owner answers in the chat
+
+The owner answers in plain words: "yes", "A", "no", "yes, and fix the two
+bugs". That answer is enough; do not ask for a command.
+1. Match the answer to the waiting ticket. If more than one ticket waits and
+   the answer does not name one, ask once, naming them: "T-002 or T-003?".
+2. Yes to a built ticket: invoke the skill `factory:approve` with `<id>`. A
+   choice or an instruction: `factory:approve` with `<id> <the answer, in one
+   plain sentence>`. No: `factory:reject` with `<id> <the reason>`.
+3. Then go on without asking: invoke the skill `factory:run` with the same
+   argument as this run, if a ticket of it is ready or waits to build. Stop
+   only when nothing is left, or a ticket waits for the owner again. If a tool to send a push notification is available, send
 one line: `Factory: <n> merged, <n> waiting for you.`
 
 ## Rules of the line
@@ -239,7 +255,7 @@ one line: `Factory: <n> merged, <n> waiting for you.`
 - Never skip the gate or a grader, and never overrule them. If you think a
   check is wrong, park the ticket and say so in the report: the check is
   corrected with `/factory:improve`, not during a run.
-- Never merge without an approver MERGE or the owner's `/factory:approve`.
+- Never merge without an approver MERGE or the owner's approval.
 - One ticket's failure does not stop the others.
 - When unsure, park the ticket as `needs-human` with a plain reason. A parked
   ticket costs the owner a minute. A wrong merge costs more.
