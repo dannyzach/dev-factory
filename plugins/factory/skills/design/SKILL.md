@@ -1,6 +1,6 @@
 ---
-description: Designs before anything is built, at two levels. With no argument (or a change in words) it writes or changes the system specification and its list of features. With a feature id (F-1) it plans that one feature - its design, the feature tests that say when it is done, and its tickets. The architect reviews each level, and the owner approves it.
-argument-hint: "[F-n | the change in words | nothing]"
+description: Designs before anything is built, at two levels. With no argument (or a change in words) it writes or changes the system specification and its list of features. When the owner gives their own specification (files or links), it uses it as it is and only splits it into features. With a feature id (F-1) it plans that one feature - its design, the feature tests that say when it is done, and its tickets. The architect reviews each level, and the owner approves it.
+argument-hint: "[F-n | the owner's spec files or links | the change in words | nothing]"
 allowed-tools: Bash(node *), Bash(git *)
 disable-model-invocation: true
 ---
@@ -34,6 +34,8 @@ the owner. Write the key into `factory/config.json` only after a yes.
 
 - **The argument is a feature id (`F-1`):** go to the feature level, step 7.
   The system spec must exist and list that feature; if not, say so and stop.
+- **The owner gives their own specification** (files, links or pasted text),
+  or the system spec has a `## Sources` section: the owner's spec. Go to 2a.
 - **No argument, and the file does not exist:** a first system spec. Go to 2.
 - **Otherwise:** a change to the system spec (the argument says what). Go to 3.
 
@@ -50,6 +52,29 @@ the owner. Write the key into `factory/config.json` only after a yes.
    writing it.
 3. Write the file from `${CLAUDE_PLUGIN_ROOT}/templates/system-spec.md`.
    What the code does today and the owner confirmed has status `built`.
+
+## 2a. The owner's spec
+The owner's specification is the specification. Do not rewrite, summarize,
+translate, reorder or correct it, and do not add requirements to it.
+1. Read every part of every source: each document to its end, each screen of
+   a design. List what you read, so the owner can see that nothing is missing.
+2. Copy each source into `docs/spec/`, word for word: a document as its text
+   in Markdown, with each heading and each table row; a design as its own
+   files (HTML stays HTML). A new version from the owner replaces the copy.
+   The agents read these copies, not the links.
+3. Write the system spec from `${CLAUDE_PLUGIN_ROOT}/templates/owner-spec.md`:
+   the sources, and the features in build order. Each feature names the
+   source sections (headings, screens, table rows) that it builds. Every
+   section that asks for behaviour is in a feature. The split is the only
+   thing you add.
+4. Where the sources contradict each other or are silent on something a
+   feature needs, do not decide. Ask the owner at step 6 with a concrete
+   example, and write the answer into `factory/decisions.md` with
+   `factory decide`. The sources stay as they are.
+
+There are no `FR-n`, `NFR-n` or `UC-n` ids in this path: tickets name source
+sections. Code that is in the repository but not in the sources stays as it
+is; do not plan to delete it unless the owner says so. Go to 5.
 
 ## 3. A change to the system spec
 Update the system spec. Add or change the requirements, the use cases, the
@@ -69,6 +94,8 @@ Each requirement is one line that a test or a person can check.
 ## 5. Architect review of the system spec
 Launch one `factory:architect`. Prompt: `Design review of <path>.` If you
 changed an existing spec, add: `The change is the diff of <path> from git HEAD.`
+For the owner's spec, add: `The specification is the owner's: review only the
+feature split and the copies.`
 
 - **PASS:** go to 6.
 - **BLOCK:** correct the document one time and launch a new architect. If it
@@ -78,10 +105,12 @@ changed an existing spec, add: `The change is the diff of <path> from git HEAD.`
 
 ## 6. Owner approval of the system spec
 Show the owner the requirements and features that are new or changed, and
-the architect's notes. Ask: "May I record this design?" Nothing is committed
-without a yes. On yes:
+the architect's notes. For the owner's spec: the list of what you read and
+copied, the features with their sections, and each open question. Ask: "May
+I record this design?" Nothing is committed without a yes. On yes:
 1. Change `planned` to `approved` for the rows the owner approved.
-2. Commit the system spec (and `factory/config.json` if it changed) on a
+2. Commit the system spec (with `docs/spec/` for the owner's spec, and
+   `factory/config.json` if it changed) on a
    branch `design/<short-name>`, push it, and give the owner the link to open
    a pull request. The owner merges it. A system spec change never merges
    without the owner: `factory escalation-check` sends each ticket that changes
@@ -97,7 +126,8 @@ the branch link, and the next step: `/factory:design <first feature id>`.
 The feature's row in the system spec must be `approved`, and the system spec
 with it must be on the default branch. If not, say so and stop.
 
-Read the feature's requirements in the system spec, the code they touch, the
+Read the feature's requirements in the system spec (for the owner's spec:
+every source section the feature names, to its end), the code they touch, the
 open tickets, and `factory/features/` (the features before it). Write
 `factory/features/<F-n>.md` from `${CLAUDE_PLUGIN_ROOT}/templates/feature.md`:
 - **Design:** which parts of the system change, and how. Name real files.
@@ -106,6 +136,12 @@ open tickets, and `factory/features/` (the features before it). Write
   values, the requirement ids it proves, and what passing looks like. Every
   requirement of the feature has at least one. This is the plan of the
   tests, not their code.
+  For the owner's spec, "Proves" names the source section and row, for
+  example `technical.md › Edge cases › "An attendee is on vacation"`. Every
+  rule, example and edge-case row in the feature's sections has a feature
+  test, with the values the source gives. A choice the sources do not make
+  (a file path, a language) is a design choice: ask the owner, do not add
+  behaviour.
 - **Tickets:** the work, in order. Each ticket is a part of the feature that
   can be seen working, usually two to four per feature. Each ticket pays for
   every station of the line again, so do not split work that one builder can
@@ -131,6 +167,8 @@ tickets?" Nothing is filed without a yes. On yes:
 
 The spec writer copies the requirement ids into each spec's `requirements:`
 list, and `factory spec-check` refuses an id that is not in the system spec.
+For the owner's spec, the body says `Implements <source sections>` instead,
+and `requirements:` stays empty.
 
 Report: the feature tests in one sentence each, the ticket ids, and the next
 step: `/factory:run <F-n>`.

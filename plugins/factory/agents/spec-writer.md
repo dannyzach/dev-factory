@@ -77,6 +77,11 @@ no
   system spec has it. `factory spec-check` refuses an id that is not there.
   If the ticket needs behaviour that no requirement describes, write
   `needs human, not in the system spec: <what>`: run `/factory:design` first.
+- If the system spec has a `## Sources` section, the owner wrote the
+  specification. Read each source section that the ticket names, to its end,
+  in the copies under `docs/spec/`. Leave `requirements:` empty, and name
+  the section in each acceptance criterion that comes from it. Take values
+  and wording from the source as they are.
 - One ticket is one part of a feature. If the ticket holds two features, spec
   the first and write `needs human, split: <the second part>`.
 - The feature-tests ticket (title `F-n: feature tests`): each feature test in

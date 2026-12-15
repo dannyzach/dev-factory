@@ -73,6 +73,7 @@ finds the project's commands, asks what must always go to you, and writes
 | Command | What it does |
 |---|---|
 | `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n) and its list of features (F-n) in build order, or change it. The architect reviews it, you approve it. No tickets yet |
+| `/factory:design <your spec files or links>` | Use your own specification as it is: copy it word for word into `docs/spec/` and only split it into features (F-n). Contradictions become questions to you, never decisions. The architect checks the copies and the split, you approve it |
 | `/factory:design F-n` | Plan one feature when it is next: its design, the feature tests that say when it is done, and two to four tickets. The architect reviews the plan, you approve it, then it files the tickets. The last ticket writes the feature tests |
 | `/factory:add <title> [details]` | File a ticket |
 | `/factory:run [F-n \| N \| id \| all]` | Run the line. `F-1` builds that feature's tickets and says when the feature is done. It does not ask questions during the run |
@@ -104,7 +105,7 @@ factory/kaizen.md       the improvement backlog
 | `escalateProtected` | `true`: a change to a protected file always goes to you |
 | `alwaysEscalate` | Paths that always go to you |
 | `flowDocs` | Documents a builder may update outside its spec's file list |
-| `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. A change to it always goes to you |
+| `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. With your own specification, it lists the copies in `docs/spec/` and the features. A change to it always goes to you |
 | `maxDiffLines` | Larger changes go to you (400) |
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
