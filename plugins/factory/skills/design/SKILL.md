@@ -1,6 +1,6 @@
 ---
-description: Creates or changes the system specification - what the system does and how it is built - before any ticket. Interviews the owner, reads the code, writes the document, has the architect review it, gets the owner's approval, then breaks the approved part into tickets.
-argument-hint: "[the change or feature, or nothing for a first system spec]"
+description: Designs before anything is built, at two levels. With no argument (or a change in words) it writes or changes the system specification and its list of features. With a feature id (F-1) it plans that one feature - its design, the feature tests that say when it is done, and its tickets. The architect reviews each level, and the owner approves it.
+argument-hint: "[F-n | the change in words | nothing]"
 allowed-tools: Bash(node *), Bash(git *)
 disable-model-invocation: true
 ---
@@ -13,18 +13,31 @@ In this text, `factory <command>` means: run
 `node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>`
 from the repository root. Type the full line each time.
 
-The architect agent reviews each ticket spec and the whole system. This skill
-is the step before that: it writes the system specification that the
-architect and the spec writer check against. Talk to the owner in the
-owner's language, in plain words. Each question names a concrete example.
+The work goes down in three levels, one feature at a time:
 
-## 1. Find the system spec
+```
+/factory:design        the system: what it does, how it is built, the features in order
+/factory:design F-1    one feature: its design, its feature tests, its tickets
+/factory:run F-1       builds the feature's tickets; the last one adds the feature tests
+```
+
+Plan a feature only when it is next. A plan written early reads code that
+will change before it is built.
+
+Talk to the owner in the owner's language, in plain words. Each question
+names a concrete example.
+
+## 1. Which level
 Read `systemSpec` in `factory/config.json`. It is the path of the system
 specification. If the key is missing, propose `docs/system-spec.md` and ask
 the owner. Write the key into `factory/config.json` only after a yes.
 
-- **The file does not exist:** this is a first system spec. Go to 2.
-- **The file exists:** this is a change. Go to 3.
+- **The argument is a feature id (`F-1`):** go to the feature level, step 7.
+  The system spec must exist and list that feature; if not, say so and stop.
+- **No argument, and the file does not exist:** a first system spec. Go to 2.
+- **Otherwise:** a change to the system spec (the argument says what). Go to 3.
+
+## System level
 
 ## 2. A first system spec
 1. Read `README.md`, `CLAUDE.md`, `docs/modules.md`, `factory/decisions.md`
@@ -38,20 +51,22 @@ the owner. Write the key into `factory/config.json` only after a yes.
 3. Write the file from `${CLAUDE_PLUGIN_ROOT}/templates/system-spec.md`.
    What the code does today and the owner confirmed has status `built`.
 
-## 3. A change or a big feature
-Update the system spec first, before any ticket. Add or change the
-requirements, the use cases and the structure that the change needs. Keep
-each existing id. A removed requirement keeps its id with status `removed`.
-A new id takes the next free number of its kind. New and changed rows have
-status `planned`.
+## 3. A change to the system spec
+Update the system spec. Add or change the requirements, the use cases, the
+structure and the features that the change needs. Keep each existing id. A
+removed requirement keeps its id with status `removed`. A new id takes the
+next free number of its kind. New and changed rows have status `planned`.
 
-## 4. Requirement ids
+## 4. Ids
 - `FR-n`: a function. What the system does. Example: `FR-4 The dashboard shows each project's open blockers.`
 - `NFR-n`: a quality. A measurable limit. Example: `NFR-2 A daily run finishes in less than 30 minutes.`
 - `UC-n`: a use case. Who does what, and what they get.
+- `F-n`: a feature. A piece the owner can see working, made of requirements.
+  Example: `F-1 Meeting invites: FR-1, FR-2, UC-1`. The features are in the
+  order they are built.
 Each requirement is one line that a test or a person can check.
 
-## 5. Architect review
+## 5. Architect review of the system spec
 Launch one `factory:architect`. Prompt: `Design review of <path>.` If you
 changed an existing spec, add: `The change is the diff of <path> from git HEAD.`
 
@@ -61,12 +76,10 @@ changed an existing spec, add: `The change is the diff of <path> from git HEAD.`
   owner can overrule a BLOCK. Record the owner's overrule with
   `factory decide "Design: <finding> overruled by the owner, because <reason>"`.
 
-## 6. Owner approval
-Show the owner the requirements that are new or changed, and the architect's
-notes. Ask: "May I record this design and file its tickets?" Nothing is
-committed and no ticket is filed without a yes.
-
-On yes:
+## 6. Owner approval of the system spec
+Show the owner the requirements and features that are new or changed, and
+the architect's notes. Ask: "May I record this design?" Nothing is committed
+without a yes. On yes:
 1. Change `planned` to `approved` for the rows the owner approved.
 2. Commit the system spec (and `factory/config.json` if it changed) on a
    branch `design/<short-name>`, push it, and give the owner the link to open
@@ -75,13 +88,49 @@ On yes:
    it to the owner.
 3. Record the main choices with `factory decide "Design: <choice>"`.
 
-## 7. Tickets
-Break each approved step into small tickets, one change each. File each with
-`factory add --type feature --title "<title>" --body "Implements FR-1, UC-2. <what done looks like>"`.
-Use `--depends` when a ticket needs another one first. Then run
-`factory commit-ledger "factory: tickets for <design>"` and `factory close`.
-The spec writer copies the ids into each spec's `requirements:` list, and
-`factory spec-check` refuses an id that is not in the system spec.
+No ticket is filed at this level. Report: the path, the architect's verdict,
+the branch link, and the next step: `/factory:design <first feature id>`.
 
-Report: the path of the system spec, the architect's verdict, the branch
-link, and the ticket ids with the requirement ids each one implements.
+## Feature level
+
+## 7. The feature plan
+The feature's row in the system spec must be `approved`, and the system spec
+with it must be on the default branch. If not, say so and stop.
+
+Read the feature's requirements in the system spec, the code they touch, the
+open tickets, and `factory/features/` (the features before it). Write
+`factory/features/<F-n>.md` from `${CLAUDE_PLUGIN_ROOT}/templates/feature.md`:
+- **Design:** which parts of the system change, and how. Name real files.
+- **Feature tests:** the tests that must pass for the feature to be done.
+  Each one: an id (`FT-1`), what it checks as one concrete case with real
+  values, the requirement ids it proves, and what passing looks like. Every
+  requirement of the feature has at least one. This is the plan of the
+  tests, not their code.
+- **Tickets:** the work, in order. Each ticket is a part of the feature that
+  can be seen working, usually two to four per feature. Each ticket pays for
+  every station of the line again, so do not split work that one builder can
+  do. The last ticket is always `<F-n>: feature tests`: it writes each
+  feature test as an automated test and makes it pass, and it depends on all
+  the other tickets of the feature.
+
+## 8. Architect review of the feature plan
+Launch one `factory:architect`. Prompt: `Feature review of factory/features/<F-n>.md.`
+PASS and BLOCK work as in step 5.
+
+## 9. Owner approval of the feature plan
+Show the owner, in plain words: what the feature does, each feature test as
+one sentence, the tickets, and the architect's notes. Ask: "May I file these
+tickets?" Nothing is filed without a yes. On yes:
+1. File each ticket of the plan in order with
+   `factory add --feature <F-n> --type feature --title "<title>" --body "Implements FR-1, UC-2. <what done looks like>"`,
+   and `--depends <ids>` when it needs another ticket first. The body of the
+   last ticket lists every feature test, word for word.
+2. Write the ticket ids into the plan's ticket table.
+3. Run `factory commit-ledger "factory: plan and tickets for <F-n>"` and `factory close`.
+4. Record the main choices with `factory decide "<F-n>: <choice>"`.
+
+The spec writer copies the requirement ids into each spec's `requirements:`
+list, and `factory spec-check` refuses an id that is not in the system spec.
+
+Report: the feature tests in one sentence each, the ticket ids, and the next
+step: `/factory:run <F-n>`.

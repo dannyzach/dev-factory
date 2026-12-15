@@ -72,9 +72,10 @@ finds the project's commands, asks what must always go to you, and writes
 
 | Command | What it does |
 |---|---|
-| `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n), or change it before a big feature. The architect reviews it, you approve it, then it files the tickets |
+| `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n) and its list of features (F-n) in build order, or change it. The architect reviews it, you approve it. No tickets yet |
+| `/factory:design F-n` | Plan one feature when it is next: its design, the feature tests that say when it is done, and two to four tickets. The architect reviews the plan, you approve it, then it files the tickets. The last ticket writes the feature tests |
 | `/factory:add <title> [details]` | File a ticket |
-| `/factory:run [N \| id \| all]` | Run the line. It does not ask questions during the run |
+| `/factory:run [F-n \| N \| id \| all]` | Run the line. `F-1` builds that feature's tickets and says when the feature is done. It does not ask questions during the run |
 | `/factory:board` | All tickets by status, and the numbers |
 | `/factory:approve <id>` | Accept a built ticket that waits for you. It merges |
 | `/factory:approve <id> <answer>` | Answer a ticket's question. It goes back to the queue, and the answer becomes a numbered decision |
@@ -120,7 +121,7 @@ factory/kaizen.md       the improvement backlog
 | Spec | Goal and 3 to 6 criteria | The same, plus the file list, existing code to use, code to delete, line budget |
 | Gate | Checks pass, work committed | Also scope, protected files, line budget, tests added, no skipped tests |
 | Grading | One evaluator, against the spec | `/simplify` and `/code-review --fix`, then two graders: spec, robustness |
-| Design | None | `/factory:design` writes the system specification before the tickets. An architect station reviews it, each feature spec, and the whole system every few merges |
+| Design | None | `/factory:design` writes the system specification, then a plan with feature tests for each feature. An architect reviews both, each ticket spec, and the whole system every few merges |
 | Parallel safety | Conflicts found at merge | Tickets that share a file do not build together |
 | Improvement | A text file | Run records with each station's result, and `/factory:improve` |
 | Demo application | Included | Removed. This repository is only the plugin |

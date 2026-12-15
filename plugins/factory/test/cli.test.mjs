@@ -392,6 +392,41 @@ test("spec-check: requirements need a system spec in the config and on disk", ()
   assert.deepEqual(cli(noFile, ["spec-check", b]).json.problems, ["the spec lists requirements, but docs/system-spec.md does not exist"]);
 });
 
+test("add --feature needs the feature plan, and the ticket records its feature", () => {
+  const sb = sandbox();
+  const r = cli(sb, ["add", "--title", "invite", "--feature", "F-1"]);
+  assert.notEqual(r.code, 0);
+  assert.match(r.out, /factory\/features\/F-1\.md/);
+  assert.match(cli(sb, ["add", "--title", "x", "--feature", "one"]).out, /F-n/);
+  write(sb.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n\n## Feature tests\n- FT-1: one invite\n");
+  const id = cli(sb, ["add", "--title", "invite", "--feature", "F-1"]).out.trim();
+  assert.match(readFileSync(join(sb.work, "factory", "tickets", `${id}.md`), "utf8"), /^feature: F-1$/m);
+  const plain = cli(sb, ["add", "--title", "plain"]).out.trim();
+  assert.doesNotMatch(readFileSync(join(sb.work, "factory", "tickets", `${plain}.md`), "utf8"), /^feature:/m);
+});
+
+test("next F-n gives only that feature's tickets, and feature F-n says when it is done", () => {
+  const sb = sandbox();
+  write(sb.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
+  const a = cli(sb, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
+  const b = cli(sb, ["add", "--title", "b", "--feature", "F-1", "--depends", a]).out.trim();
+  const other = cli(sb, ["add", "--title", "other", "--priority", "1"]).out.trim();
+  assert.deepEqual(cli(sb, ["next", "F-1"]).json.map((t) => t.id), [a]);
+  assert.deepEqual(cli(sb, ["next", "5"]).json.map((t) => t.id), [other, a]);
+  let f = cli(sb, ["feature", "F-1"]).json;
+  assert.equal(f.title, "Meeting invites");
+  assert.equal(f.done, false);
+  assert.deepEqual(f.tickets.map((t) => [t.id, t.status]), [[a, "ready"], [b, "ready"]]);
+  cli(sb, ["set", a, "merged"]);
+  assert.deepEqual(cli(sb, ["next", "F-1"]).json.map((t) => t.id), [b]);
+  cli(sb, ["set", b, "rejected"]);
+  assert.equal(cli(sb, ["feature", "F-1"]).json.done, false);
+  cli(sb, ["set", b, "merged"]);
+  assert.equal(cli(sb, ["feature", "F-1"]).json.done, true);
+  assert.match(cli(sb, ["board"]).out, new RegExp(`${a}  \\[F-1\\] a`));
+  assert.notEqual(cli(sb, ["feature", "F-9"]).code, 0);
+});
+
 test("escalation-check sends a change to the system spec to the owner", () => {
   const sb = sandbox({ systemSpec: "docs/system-spec.md" });
   const id = ticketWithSpec(sb, "Change the system", "files:\n  - docs/system-spec.md\nno_test_needed: yes\nline_budget: 0");

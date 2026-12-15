@@ -32,5 +32,13 @@ Name real folders and files. The module list is in `docs/modules.md`.
 | Part | Does | Where |
 |---|---|---|
 
-## 7. Decisions
+## 7. Features
+Pieces the owner can see working, in the order they are built. Each one is
+planned with `/factory:design F-n` when it is next. Status: `planned`,
+`approved`, `built`.
+| Id | Feature | Requirements | Status |
+|---|---|---|---|
+| F-1 | | FR-1, UC-1 | |
+
+## 8. Decisions
 The main design choices, with the reason. The full log is `factory/decisions.md`.

@@ -1,6 +1,6 @@
 ---
 description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, simplifies them with /simplify, fixes them with /code-review, checks them with a gate script and two graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
-argument-hint: "[N | ticket-id | all]"
+argument-hint: "[F-n | N | ticket-id | all]"
 allowed-tools: Bash(node *)
 disable-model-invocation: true
 ---
@@ -42,15 +42,17 @@ opens their pull requests, and merges them when the rules below allow it.
 
 ## Arguments: $ARGUMENTS
 
-A number N runs at most N tickets. A ticket id runs that ticket. `all` runs
-until no ticket is ready. Nothing means `maxParallel` tickets.
+A feature id (`F-1`) runs that feature's tickets until none is left to
+start. A number N runs at most N tickets. A ticket id runs that ticket. `all`
+runs until no ticket is ready. Nothing means `maxParallel` tickets.
 
 ### 1. Preflight
 Run `factory preflight`. If it fails, print the problems in plain words and
 stop. Read `factory/config.json` once for `maxParallel`, `maxRounds` and `architect`.
 
 ### 2. Pick work
-Run `factory next <N>` (or use the named ticket). If nothing comes back, go to step 11.
+Run `factory next <N>`, or `factory next <F-n>` for a feature (or use the
+named ticket). If nothing comes back, go to step 11.
 Tickets that come back as `specced` already have a spec: they skip step 3.
 
 ### 3. Spec station (parallel)
@@ -194,7 +196,7 @@ the project requires it, and merges.
 
 ### 10. Next wave
 If tickets of this run are still `specced` (deferred in step 4), or the run
-is `all` or has not reached N, go back to step 2. A ticket whose
+is a feature or `all`, or has not reached N, go back to step 2. A ticket whose
 dependencies merged in this run is now ready.
 
 ### 11. Close out
@@ -203,9 +205,11 @@ dependencies merged in this run is now ready.
    File each BLOCK finding as a ticket:
    `factory add --type cleanup --source architect --priority 2 --title "<what is wrong>" --body "<where, evidence, smallest correction>"`.
    Then `factory review-done`.
-2. Run `factory close`. It sends the tickets, specs and run records to the
+2. For a feature run, run `factory feature <F-n>`. `done` true means every
+   ticket merged, the feature-tests ticket too, so its feature tests pass.
+3. Run `factory close`. It sends the tickets, specs and run records to the
    default branch. If it does not report `merged` or `nothing-to-send`, say so in the report.
-3. Run `factory board`.
+4. Run `factory board`.
 
 ## The report to the owner
 
@@ -214,6 +218,7 @@ owner used, in short plain sentences, with no code names where a plain word
 will do. Use this shape:
 
 ```
+Feature <F-n> <title>: done, all feature tests pass | not done: <n> of <m> tickets merged   (feature runs only)
 Merged (<n>): <id> <title>, ...
 Waiting for you (<n>):
   <id> <title>
