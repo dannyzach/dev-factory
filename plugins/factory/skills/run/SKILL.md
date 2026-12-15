@@ -130,14 +130,19 @@ Invoke the Skill tool with skill "code-review", args:
 git -C <path> diff <base>..HEAD there, not the current directory)".
 Do not pass --comment and post nothing. Run every command with git -C <path>
 or cd <path> && ..., and give that path to each agent you start.
-After the fixes, run <commands.check> in <path>. If it passes, commit there
+A finding is important only if this diff made the bug or made it worse, and
+it happens in normal use. A bug that was there before and this diff did not
+make worse is pre-existing: do not fix it, only list it. Fix only important
+findings. After the fixes, run <commands.check> in <path>. If it passes, commit there
 with the message "<id>: code-review fixes". If it fails, undo your changes
 (git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
 Reply with one JSON block:
-{"result":"fixed|clean|undone","findings":["<file:line: what, important or nit>"]}
+{"result":"fixed|clean|undone","findings":["<file:line: what, important, pre-existing or nit>"]}
 ```
 
 Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undone>","findings":"<short>"}'`.
+- Pre-existing findings never send a ticket back. List them in the report
+  to the owner, so the owner can file tickets for them.
 - `undone` with an important finding: the bug is still there. Do not go to
   step 7. Handle it like a FAIL there (see the rules at the end of step 7),
   with the important findings as the feedback.
@@ -216,6 +221,7 @@ Waiting for you (<n>):
     Your choice: <what each answer does>. I recommend: <one option, and why>.
     To answer: /factory:approve <id>   or   /factory:reject <id> <reason>   or   /factory:approve <id> <your answer to the question>
 Not started (<n>): <ids, and why>
+Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
 ```
 
 No more than that. If a tool to send a push notification is available, send
