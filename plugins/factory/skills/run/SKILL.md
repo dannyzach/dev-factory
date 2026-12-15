@@ -169,7 +169,10 @@ Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","v
 Do not weigh the graders' findings and do not overrule a FAIL.
 
 ### 8. Approval gate
-For each ticket that passed, first run `factory escalation-check <id> <branch>`.
+For each ticket that passed, first run `factory lines <id> <worktree>`: the
+lines each step added and removed, in the run record. Run it also before
+each `needs-human` that comes after a build. It must run before the merge.
+Then run `factory escalation-check <id> <branch>`.
 - `mustEscalate` is true: these rules are not yours or an agent's to override.
   `factory log <id> approve '{"decision":"ESCALATE","reason":"<the reasons>"}'`, then
   `factory set <id> needs-human "<the reasons, in plain words>"`.
@@ -228,6 +231,7 @@ Waiting for you (<n>):
     Your choice: <what each answer does, as A, B, ...>. I recommend: <one option, and why>.
 Not started (<n>): <ids, and why>
 Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
+Lines, code (tests): <id>: build +<a> −<r> (+<a> −<r>), simplify ..., code review ..., total ...  (from `factory lines`; one entry per round)
 Recorded as decisions (<n>): <D-id>: <choice>. Say so if one is wrong.
 <one question: "Merge T-002?" or "T-003: A or B?">
 ```
