@@ -270,8 +270,25 @@ function specCheck(id) {
     problems.push(...requirementProblems(spec.requirements));
   }
   const needsHuman = /## Needs human\n+\s*yes/i.test(spec?.text ?? "");
-  console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, problems }, null, 2));
+  console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, architect: architectLevel(id, spec), problems }, null, 2));
   process.exit(problems.length ? 1 : 0);
+}
+
+// How much the architect reviews a spec: "full", "choices" (only the rules
+// the spec adds to its approved feature plan) or "none". A ticket of a
+// feature plan was reviewed with the plan, so only its spec's ## Choices are
+// new. A spec with no ## Choices section gets the full review.
+function architectLevel(id, spec) {
+  const mode = config().architect.specReview;
+  if (mode === "never") return "none";
+  if (mode === "always" || !spec) return "full";
+  if (spec.type !== "feature") return "none";
+  const feature = getTicket(id).feature;
+  if (!feature || !existsSync(join(paths().features, `${feature}.md`))) return "full";
+  const section = spec.text.match(/## Choices\n([\s\S]*?)(?=\n## |$)/);
+  if (!section) return "full";
+  const choices = section[1].replace(/^[\s-]+|\s+$/g, "");
+  return !choices || /^none\.?$/i.test(choices) ? "none" : "choices";
 }
 
 // Each requirement id that a spec names (FR-n, NFR-n, UC-n) must be in the
