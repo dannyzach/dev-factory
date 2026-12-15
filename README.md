@@ -78,7 +78,7 @@ finds the project's commands, asks what must always go to you, and writes
 | `/factory:add <title> [details]` | File a ticket |
 | `/factory:run [F-n \| N \| id \| all]` | Run the line. `F-1` builds that feature's tickets and says when the feature is done. It does not ask questions during the run |
 | `/factory:board` | All tickets by status, and the numbers |
-| `/factory:approve <id>` | Accept a built ticket that waits for you. It merges |
+| `/factory:approve <id>` | Accept a built ticket that waits for you. It merges. After a run you can also just answer its question in the chat ("yes", "A"): the run approves and goes on by itself |
 | `/factory:approve <id> <answer>` | Answer a ticket's question. It goes back to the queue, and the answer becomes a numbered decision |
 | `/factory:reject <id> <reason>` | Reject a ticket and record what the line should do differently |
 | `/factory:improve` | The process engineer: reads the run records, proposes changes to the line, makes those you approve |
