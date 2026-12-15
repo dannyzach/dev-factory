@@ -106,6 +106,31 @@ test("gate ignores ledger commits and other merged work on the line", () => {
   assert.equal(cli(sb, ["gate", id, worktree]).json.checks.find((c) => c.check === "scope").pass, true);
 });
 
+test("lines counts added and removed lines for each step and round", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "Add lines", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\nfive\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const step = (files, message) => {
+    for (const [path, content] of Object.entries(files)) write(worktree, path, content);
+    git(worktree, "add", "-A");
+    git(worktree, "commit", "--quiet", "-m", message);
+  };
+  step({ "src/app.txt": "one\ntwo\nthree\nfour\n" }, `${id}: simplify`);
+  step({ "src/app.txt": "one\ntwo\nthree\nFOUR\n" }, `${id}: code-review fixes`);
+  step({ "src/app.txt": "one\ntwo\nthree\nFOUR\nsix\n", "tests/test_app.txt": "test one\ntest four\ntest six\n" }, `${id}: Add lines`);
+  const r = cli(sb, ["lines", id, worktree]);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.json.steps, [
+    { step: "build", round: 1, code: { added: 2, removed: 0 }, tests: { added: 1, removed: 0 } },
+    { step: "simplify", round: 1, code: { added: 0, removed: 1 }, tests: { added: 0, removed: 0 } },
+    { step: "code-review", round: 1, code: { added: 1, removed: 1 }, tests: { added: 0, removed: 0 } },
+    { step: "build", round: 2, code: { added: 1, removed: 0 }, tests: { added: 1, removed: 0 } },
+  ]);
+  assert.deepEqual(r.json.total, { code: { added: 4, removed: 2 }, tests: { added: 2, removed: 0 } });
+  const run = JSON.parse(readFileSync(join(sb.work, "factory", "runs", `${id}.json`), "utf8"));
+  assert.equal(run.events.at(-1).stage, "lines");
+});
+
 test("gate fails on scope, budget, missing tests and uncommitted work", () => {
   const sb = sandbox();
   const id = ticketWithSpec(sb, "Add a line", SPEC);

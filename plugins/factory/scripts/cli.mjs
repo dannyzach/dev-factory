@@ -23,6 +23,7 @@
 //   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
+//   lines <id> <worktree>           lines added and removed by each step (build, simplify, code review) and round (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
 //   merge <id> <branch>             the merge queue: push, pull request, CI, merge
 //   close                           send the ledger (factory/) to the default branch
@@ -739,6 +740,40 @@ function gate(id, worktree, argv) {
   process.exit(result.pass ? 0 : 1);
 }
 
+// Lines added and removed by each step of a ticket, from its commits. The
+// stations' commit messages tell the steps apart: "<id>: simplify" and
+// "<id>: code-review fixes"; any other commit is a build. A build after
+// another step starts a new round. Merge commits are not a step's work.
+function lines(id, worktree) {
+  if (!id || !worktree) fail("usage: factory lines <id> <worktree>");
+  const wt = resolve(worktree);
+  const cfg = config();
+  const { base } = builderChanges(root(), wt);
+  const log = gitIn(wt, ["log", "--reverse", "--no-merges", "--no-renames", "--format=%x01%s", "--numstat", `${base}..HEAD`]).out;
+  const count = () => ({ code: { added: 0, removed: 0 }, tests: { added: 0, removed: 0 } });
+  const steps = [];
+  const total = count();
+  let round = 0;
+  for (const commit of log.split("\x01").slice(1)) {
+    const [subject, ...rows] = commit.split("\n");
+    const step = /: simplify\s*$/.test(subject) ? "simplify" : /: code-review fixes\s*$/.test(subject) ? "code-review" : "build";
+    if (!round || (step === "build" && steps.at(-1)?.step !== "build")) round += 1;
+    let entry = steps.at(-1);
+    if (!entry || entry.step !== step || entry.round !== round) steps.push((entry = { step, round, ...count() }));
+    for (const row of rows.filter(Boolean)) {
+      const [added, removed, path] = row.split("\t");
+      if (added === "-" || path.startsWith("factory/") || path.startsWith(".factory/") || matches(path, cfg.ignore)) continue;
+      const kind = matches(path, cfg.testPaths) ? "tests" : "code";
+      for (const sum of [entry, total]) {
+        sum[kind].added += Number(added);
+        sum[kind].removed += Number(removed);
+      }
+    }
+  }
+  appendEvent(getTicket(id), "lines", { steps, total });
+  console.log(JSON.stringify({ id, steps, total }, null, 2));
+}
+
 function escalationCheck(id, branch) {
   if (!id || !branch) fail("usage: factory escalation-check <id> <branch>");
   const cfg = config();
@@ -1061,6 +1096,9 @@ switch (command) {
     break;
   case "gate":
     gate(rest[0], rest[1], rest.slice(2));
+    break;
+  case "lines":
+    lines(rest[0], rest[1]);
     break;
   case "escalation-check":
     escalationCheck(rest[0], rest[1]);
