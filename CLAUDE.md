@@ -16,10 +16,10 @@ plugins/factory/
   agents/                           the stations: spec-writer, architect, builder,
                                     evaluator, robustness, approver
                                     (/simplify and /code-review are Anthropic's skills)
-  skills/                           init, add, board, run, approve, reject, improve
+  skills/                           init, design, add, board, run, approve, reject, improve
   hooks/hooks.json                  edit check and the builder's stop cord
   scripts/cli.mjs                    the deterministic half: ledger, gate, merge queue
-  templates/                        files that /factory:init copies into a project
+  templates/                        files that /factory:init and /factory:design copy into a project
   test/                             tests of the CLI (no network)
 ```
 

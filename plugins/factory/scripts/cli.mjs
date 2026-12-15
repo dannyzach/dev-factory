@@ -11,15 +11,16 @@
 //   doctor                          what this machine has and what is missing; changes nothing
 //   preflight                       check that the line can run; bring in the latest default branch
 //   board                           show every ticket grouped by status
-//   next [n]                        JSON list of up to n tickets ready to start
+//   next [n | F-n]                  JSON list of up to n tickets ready to start, or of one feature's tickets
+//   feature <F-n>                   a feature's plan title, its tickets, and whether it is done (JSON)
 //   show <id>                       print a ticket, its spec, and its run record
 //   set <id> <status> [note]        move a ticket to a new status
-//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>] [--priority <n>] [--depends <ids>]
+//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>] [--priority <n>] [--depends <ids>] [--feature <F-n>]
 //   log <id> <stage> [json]         append an event to the ticket's run record
 //   decide <text>                   record a numbered decision in factory/decisions.md
 //   answer <id> <text>              the owner's answer to a stopped ticket; it becomes ready again
 //   review-due | review-done        is the architect's system review due; record that it ran
-//   spec-check <id>                 is the spec complete enough to build? (JSON)
+//   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
@@ -57,6 +58,7 @@ const DEFAULTS = {
   alwaysEscalate: [".claude/", ".github/", "factory/config.json"],
   ignore: ["**/__pycache__/**", "**/node_modules/**", "**/.pytest_cache/**"],
   flowDocs: [],
+  systemSpec: "",
   maxDiffLines: 400,
   maxSkippedTests: 0,
   skippedPattern: "(\\d+) skipped",
@@ -152,7 +154,7 @@ function matches(path, globs) {
 
 function paths() {
   const f = join(root(), "factory");
-  return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs") };
+  return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs"), features: join(f, "features") };
 }
 
 function parseTicket(file) {
@@ -173,6 +175,7 @@ function parseTicket(file) {
     priority: Number(fields.priority ?? 5),
     depends_on: deps,
     source: fields.source ?? "manual",
+    feature: fields.feature ?? "",
     body: match[2].trim(),
     file,
   };
@@ -188,6 +191,7 @@ function writeTicket(t) {
     `priority: ${t.priority}`,
     `depends_on: [${t.depends_on.join(", ")}]`,
     `source: ${t.source}`,
+    ...(t.feature ? [`feature: ${t.feature}`] : []),
     "---",
     "",
   ].join("\n");
@@ -235,6 +239,7 @@ function readSpec(mainRoot, id) {
   return {
     type: String(data.type || "feature"),
     files: Array.isArray(data.files) ? data.files : [],
+    requirements: Array.isArray(data.requirements) ? data.requirements : [],
     touches_protected: yes(data.touches_protected),
     no_test_needed: yes(data.no_test_needed),
     line_budget: data.line_budget !== undefined && data.line_budget !== "" && Number.isFinite(budget) ? budget : undefined,
@@ -259,10 +264,26 @@ function specCheck(id) {
     const hit = spec.files.filter((f) => matches(f, config().protected));
     if (hit.length && !spec.touches_protected)
       problems.push(`lists protected files but touches_protected is not yes: ${hit.join(", ")}`);
+    problems.push(...requirementProblems(spec.requirements));
   }
   const needsHuman = /## Needs human\n+\s*yes/i.test(spec?.text ?? "");
   console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, problems }, null, 2));
   process.exit(problems.length ? 1 : 0);
+}
+
+// Each requirement id that a spec names (FR-n, NFR-n, UC-n) must be in the
+// system specification that /factory:design writes.
+function requirementProblems(ids) {
+  if (!ids.length) return [];
+  const path = config().systemSpec;
+  if (!path) return ["the spec lists requirements, but factory/config.json has no 'systemSpec'"];
+  const file = join(root(), path);
+  if (!existsSync(file)) return [`the spec lists requirements, but ${path} does not exist`];
+  const text = readFileSync(file, "utf8");
+  return ids.flatMap((id) => {
+    if (!/^(FR|NFR|UC)-\d+$/.test(id)) return [`requirement ${id} is not an id of the form FR-n, NFR-n or UC-n`];
+    return new RegExp(`(^|[^A-Za-z0-9-])${id}(?![0-9])`, "m").test(text) ? [] : [`requirement ${id} is not in ${path}`];
+  });
 }
 
 // Tickets can build at the same time when no file is on two 'files' lists and
@@ -502,20 +523,44 @@ function board() {
     const group = tickets.filter((t) => t.status === status);
     if (!group.length) continue;
     console.log(`\n${status.toUpperCase()} (${group.length})`);
-    for (const t of group) console.log(`  ${t.id}  ${t.title}`);
+    for (const t of group) console.log(`  ${t.id}  ${t.feature ? `[${t.feature}] ` : ""}${t.title}`);
   }
   console.log("");
 }
 
-function next(n) {
+// `which` is a number of tickets, or a feature id: then only that feature's tickets.
+function next(which) {
+  const feature = FEATURE_ID.test(which ?? "") ? which : "";
+  const n = feature ? config().maxParallel : Number(which ?? config().maxParallel);
   const tickets = allTickets();
   const merged = new Set(tickets.filter((t) => t.status === "merged").map((t) => t.id));
   const ready = tickets
+    .filter((t) => !feature || t.feature === feature)
     .filter((t) => (t.status === "ready" || t.status === "specced") && t.depends_on.every((d) => merged.has(d)))
     .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))
     .slice(0, n)
     .map(({ id, title, type, priority, status }) => ({ id, title, type, priority, status }));
   console.log(JSON.stringify(ready, null, 2));
+}
+
+// ---------- features ----------
+
+const FEATURE_ID = /^F-\d+$/;
+
+function featurePlan(id) {
+  if (!FEATURE_ID.test(id ?? "")) fail(`a feature id has the form F-n, not '${id}'`);
+  const file = join(paths().features, `${id}.md`);
+  if (!existsSync(file)) fail(`no feature plan factory/features/${id}.md: write it with /factory:design ${id}`);
+  return { file, title: readFileSync(file, "utf8").match(/^title:\s*(.*)$/m)?.[1].trim() ?? "" };
+}
+
+// A feature is done when it has tickets and every one of them merged. Its
+// last ticket holds the feature tests, so they passed too.
+function feature(id) {
+  const { title } = featurePlan(id);
+  const tickets = allTickets().filter((t) => t.feature === id).map(({ id: tid, title: tt, status }) => ({ id: tid, title: tt, status }));
+  const done = tickets.length > 0 && tickets.every((t) => t.status === "merged");
+  console.log(JSON.stringify({ id, title, done, tickets }, null, 2));
 }
 
 function show(id) {
@@ -547,9 +592,11 @@ function add(argv) {
       type: { type: "string", default: "feature" },
       priority: { type: "string", default: "3" },
       depends: { type: "string", default: "" },
+      feature: { type: "string", default: "" },
     },
   });
   if (!values.title) fail("add needs --title");
+  if (values.feature) featurePlan(values.feature);
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
   const id = `T-${String((ids.length ? Math.max(...ids) : 0) + 1).padStart(3, "0")}`;
   const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
@@ -562,6 +609,7 @@ function add(argv) {
     priority: Number(values.priority),
     depends_on: values.depends .split(",").map((s) => s.trim()).filter(Boolean),
     source: values.source ,
+    feature: values.feature,
     body: `## Request\n\n${body.trim() || values.title}`,
     file: join(paths().tickets, `${id}.md`),
   });
@@ -705,6 +753,7 @@ function escalationCheck(id, branch) {
     const [kind, path] = row.split("\t");
     if (kind.startsWith("D") && !(spec && matches(path, spec.files))) reasons.push(`deletes ${path}, which the spec does not list`);
     if (matches(path, cfg.alwaysEscalate)) reasons.push(`touches ${path}, which always goes to the owner`);
+    if (cfg.systemSpec && path === cfg.systemSpec) reasons.push(`changes the system specification ${path}, which only the owner approves`);
     if (cfg.escalateProtected && !kind.startsWith("A") && matches(path, cfg.protected)) reasons.push(`changes the shared file ${path}`);
     if (cfg.migrations && path.startsWith(cfg.migrations.path)) {
       if (!kind.startsWith("A")) reasons.push(`edits existing migration ${path}`);
@@ -975,7 +1024,10 @@ switch (command) {
     board();
     break;
   case "next":
-    next(Number(rest[0] ?? config().maxParallel));
+    next(rest[0]);
+    break;
+  case "feature":
+    feature(rest[0]);
     break;
   case "show":
     show(rest[0]);

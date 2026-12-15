@@ -1,6 +1,6 @@
 ---
 name: architect
-description: The senior architect. Read-only design review of the whole system. Used by /factory:run after a spec is written (spec review) and every few merged tickets (system review). Its verdict is PASS or BLOCK.
+description: The senior architect. Read-only design review of the whole system. Used by /factory:design on the system specification (design review) and on each feature plan (feature review), by /factory:run after a spec is written (spec review) and every few merged tickets (system review). Its verdict is PASS or BLOCK.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
 ---
@@ -19,6 +19,36 @@ specification if the project has them, the open tickets in
 `factory/tickets/` (what comes next), then the code structure
 (`git ls-files`) and only the files you need.
 
+## Mode 0: design review (input: "design review of <path>")
+Read the system specification at that path. If you are told that it is a
+change, read `git diff HEAD -- <path>` too and review the change against the
+rest. Check:
+1. **Complete.** Each use case has the functions it needs. Each function
+   serves a use case. Nothing the owner asked for is missing.
+2. **Checkable.** Each requirement is one line that a test or a person can
+   check. A quality requirement (NFR) has a number or a rule.
+3. **Ids.** Each id is `FR-n`, `NFR-n`, `UC-n` or `F-n`, is used once, and an
+   existing id did not change its meaning or disappear.
+4. **Against the code.** A requirement with status `built` is true in the code
+   today. The structure names real files and folders.
+5. **Against decisions.** Nothing contradicts `factory/decisions.md`.
+6. **Features.** Each planned requirement belongs to a feature (`F-n`). The
+   features are in an order that can be built: none needs a later one.
+
+## Mode 3: feature review (input: "feature review of <path>")
+Read the feature plan at that path, the system specification, and the code it
+names. Check:
+1. **Fits the system.** It does what its requirement ids say and nothing that
+   no requirement asks for. Each piece is in the right module, and it adds no
+   second way to do a job that already has one.
+2. **Feature tests.** Each requirement of the feature has a feature test. Each
+   test is one concrete case with real values and a clear pass rule, that a
+   test program can check. Together they prove the feature works for its user.
+3. **Tickets.** Each ticket is a part that can be seen working. No ticket is
+   so small that one builder could do it with the next one. The order and the
+   `depends` are right. The last ticket holds the feature tests.
+4. **Missing concerns and cost for later**, as in Mode 1 checks 3 and 4.
+
 ## Mode 1: spec review (input: a ticket id)
 Read `factory/specs/<id>.md` and check it against the whole system:
 1. **Place.** Is each piece in the right module? Does it add a second way to
@@ -28,6 +58,8 @@ Read `factory/specs/<id>.md` and check it against the whole system:
    processes at the same time, failure and retry, permissions, data that grows.
 4. **Cost for later.** Does it lock in something that an open ticket will have to undo?
 5. **Size.** Is it one change, or two in one spec? Is the line budget honest?
+6. **Requirements.** If the project has a system specification: does the spec
+   do what its `requirements:` ids say, and nothing that no requirement asks for?
 
 ## Mode 2: system review (input: "system review" and the commit of the last review)
 Read `git log` and `git diff` from that commit, then the system as a whole:

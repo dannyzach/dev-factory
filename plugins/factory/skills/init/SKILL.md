@@ -71,6 +71,9 @@ ticket is to make it green.
   requests (a file under `.github/workflows/` has a `pull_request` trigger), else
   `none`. With `none`, tell the owner that the line's own run of `check` is the only test before a merge.
 - **flowDocs**: documents that a builder may update outside its spec's file list (`docs/modules.md`).
+- **systemSpec**: the path of the system specification, if the project has
+  one (what the system does, with ids FR-n, NFR-n, UC-n). Else leave it empty:
+  `/factory:design` writes one later.
 
 ## 4. Show the plan, then write it
 Show the owner, in one message, the config and each file you will create or
