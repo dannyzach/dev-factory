@@ -31,6 +31,10 @@ this plugin's subagents: `factory:spec-writer`, `factory:architect`,
 `factory:approver`. Two stations use Anthropic's own skills `/simplify` and
 `/code-review`, each run by a `general-purpose` agent.
 
+Each `factory log` of a station's result includes `"agent":"<agentId>"`, the
+id the Agent tool returned for that station's agent. `factory tokens` uses it
+to count the tokens of each step, with the helpers that agent started.
+
 These skills work on the current directory unless they are told otherwise.
 A ticket's work is in its worktree, so every prompt to them names the
 worktree's absolute path and says to run each git command with `git -C <path>`.
@@ -57,7 +61,7 @@ Tickets that come back as `specced` already have a spec: they skip step 3.
 ### 3. Spec station (parallel)
 For each `ready` ticket, launch one `factory:spec-writer` in the same message.
 Prompt: `Write the spec for <id>.` Then, for each ticket:
-1. Run `factory spec-check <id>`.
+1. Record `factory log <id> spec '{"agent":"<agentId>"}'` and run `factory spec-check <id>`.
    - `needsHuman` is true: `factory set <id> needs-human "<the question from the spec>"`. Drop the ticket.
    - `ok` is false: send the problems to a new spec-writer one time. If it
      still fails: `factory set <id> needs-human "spec incomplete: <problems>"`.
@@ -67,7 +71,7 @@ Prompt: `Write the spec for <id>.` Then, for each ticket:
    - BLOCK: send the BLOCK findings to a new spec-writer one time, run
      `spec-check` and the architect again. Still BLOCK:
      `factory set <id> needs-human "architect: <finding in one plain sentence>"`.
-   - Record: `factory log <id> architect '{"verdict":"PASS|BLOCK","notes":"<short>"}'`
+   - Record: `factory log <id> architect '{"verdict":"PASS|BLOCK","notes":"<short>","agent":"<agentId>"}'`
 3. `factory set <id> specced`.
 
 Then `factory commit-ledger "factory: specs for <ids>"`, so each worktree starts with its spec.
@@ -93,9 +97,10 @@ Feedback to correct:
 </if>
 ```
 
-From each report, record: `factory log <id> build '{"round":<r>,"branch":"<b>","worktree":"<w>"}'`
+From each report, record: `factory log <id> build '{"round":<r>,"branch":"<b>","worktree":"<w>","agent":"<agentId>"}'`
 
-Then run the gate yourself: `factory gate <id> <worktree>`. It prints `base`
+Then run the gate yourself: `factory gate <id> <worktree>`. It runs
+`commands.setup` once in a new worktree, then the checks. It prints `base`
 (the commit where the builder's work starts) and one result per check.
 - exit 0: go to step 6. (After step 6: go to step 7.)
 - exit 1, or the report says `IMPOSSIBLE`: this build failed. If the ticket
@@ -121,7 +126,7 @@ undo your changes (git -C <path> checkout -- .) and say so.
 Reply: SIMPLIFY: <changed | nothing to change | undone>, and one line on what changed.
 ```
 
-Record: `factory log <id> simplify '{"round":<r>,"result":"<changed|nothing|undone>","notes":"<short>"}'`.
+Record: `factory log <id> simplify '{"round":<r>,"result":"<changed|nothing|undone>","notes":"<short>","agent":"<agentId>"}'`.
 
 When it is done, launch one more `general-purpose` agent for the ticket. Prompt:
 
@@ -141,7 +146,7 @@ Reply with one JSON block:
 {"result":"fixed|clean|undone","findings":["<file:line: what, important, pre-existing or nit>"]}
 ```
 
-Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undone>","findings":"<short>"}'`.
+Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undone>","findings":"<short>","agent":"<agentId>"}'`.
 - Pre-existing findings never send a ticket back. List them in the report
   to the owner, so the owner can file tickets for them.
 - `undone` with an important finding: the bug is still there. Do not go to
@@ -158,7 +163,7 @@ all in a single message. They change no file:
   id, the worktree path, the `base` commit from the gate, and (for the
   evaluator) the evidence folder `<absolute path of this repo>/factory/evidence/<id>/`.
 
-Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","verdict":"PASS|FAIL","feedback":"<short>"}'`
+Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","verdict":"PASS|FAIL","feedback":"<short>","agent":"<agentId>"}'`
 
 - Both PASS: go to step 8.
 - One or more FAIL: if the ticket has builds left, go back to step 5 with a
@@ -177,7 +182,7 @@ Then run `factory escalation-check <id> <branch>`.
   `factory log <id> approve '{"decision":"ESCALATE","reason":"<the reasons>"}'`, then
   `factory set <id> needs-human "<the reasons, in plain words>"`.
 - Otherwise launch a `factory:approver` with the ticket id and the branch.
-  Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>"}'`
+  Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>","agent":"<agentId>"}'`
   - ESCALATE: `factory set <id> needs-human "<reason>"`.
   - MERGE: `factory set <id> approved`.
 
@@ -212,9 +217,11 @@ dependencies merged in this run is now ready.
    Then `factory review-done`.
 2. For a feature run, run `factory feature <F-n>`. `done` true means every
    ticket merged, the feature-tests ticket too, so its feature tests pass.
-3. Run `factory close`. It sends the tickets, specs and run records to the
+3. For each ticket of this run, run `factory tokens <id>`. If it lists
+   `missing` agents, say so in the report: their tokens are not counted.
+4. Run `factory close`. It sends the tickets, specs and run records to the
    default branch. If it does not report `merged` or `nothing-to-send`, say so in the report.
-4. Run `factory board`.
+5. Run `factory board`.
 
 ## The report to the owner
 
@@ -231,6 +238,7 @@ Waiting for you (<n>):
     Your choice: <what each answer does, as A, B, ...>. I recommend: <one option, and why>.
 Not started (<n>): <ids, and why>
 Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
+Tokens: <id>: spec <n>, architect <n>, build <n>, simplify <n>, code review <n>, graders <n>, total <n>  (from `factory tokens`: input + cache write + output; cache read apart)
 Lines, code (tests): <id>: build +<a> −<r> (+<a> −<r>), simplify ..., code review ..., total ...  (from `factory lines`; one entry per round)
 Recorded as decisions (<n>): <D-id>: <choice>. Say so if one is wrong.
 <one question: "Merge T-002?" or "T-003: A or B?">
