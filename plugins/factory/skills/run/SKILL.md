@@ -194,8 +194,9 @@ Merge approved tickets one by one, never in parallel: `factory merge <id> <branc
 After each merge, record each line of the spec's `## Choices` section with
 `factory decide "<id>: <choice> (made in the spec, passed by the graders)"`.
 They go in the report as information, not as a question.
-It brings the latest default branch into the ticket branch, runs the checks
-again if something came in, pushes, opens the pull request, waits for CI when
+It brings the latest default branch into the ticket branch, runs the full
+suite once (`commands.full`; without it, the fast check if something came
+in), pushes, opens the pull request, waits for CI when
 the project requires it, and merges.
 - exit 0: merged.
 - exit 3 (conflict with the default branch): if the ticket has builds left,

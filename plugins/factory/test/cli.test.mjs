@@ -337,6 +337,33 @@ test("merge: checks run again when the default branch moved, and a failure gives
   assert.doesNotMatch(git(sb.bare, "show", "main:src/app.txt"), /four/);
 });
 
+test("check with {tests} runs only the test files that the change touches", () => {
+  const sb = sandbox({ commands: { check: "mkdir -p .factory && echo {tests} > .factory/ran" } });
+  write(sb.work, "tests/test_uses_app.txt", "reads app.txt\n");
+  write(sb.work, "tests/test_other.txt", "reads shared.txt\n");
+  write(sb.work, "tests/fixtures/app.data", "app\n");
+  git(sb.work, "add", "-A");
+  git(sb.work, "commit", "--quiet", "-m", "more tests");
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const r = cli(sb, ["gate", id, worktree]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(readFileSync(join(worktree, ".factory", "ran"), "utf8"), "tests/test_app.txt tests/test_uses_app.txt\n");
+});
+
+test("merge runs commands.full once before the merge, even when the default branch did not move", () => {
+  const failing = sandbox({ commands: { check: "true", full: "exit 1" } });
+  const a = approvedBuild(failing, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  const r = cli(failing, ["merge", a.id, a.branch]);
+  assert.equal(r.code, 4, r.out);
+  assert.match(r.out, /exit 1/);
+  assert.doesNotMatch(git(failing.bare, "show", "main:src/app.txt"), /four/);
+
+  const passing = sandbox({ commands: { check: "exit 1", full: "true" } });
+  const b = approvedBuild(passing, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  assert.equal(cli(passing, ["merge", b.id, b.branch]).code, 0);
+});
+
 test("merge with required CI: failing CI is exit 4, no CI is exit 5, green CI merges", () => {
   const ci = (runs) => ({ env: { FAKE_CI: JSON.stringify(runs) } });
   let sb = sandbox({ merge: { ci: "required", ciTimeoutMinutes: 0.001 } });
