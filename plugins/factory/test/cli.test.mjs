@@ -631,3 +631,20 @@ test("doctor with no gh tool, no token and no git login tells the owner what to 
   assert.match(d.json.problems.join(" "), /cli\.github\.com.*GH_TOKEN/);
   assert.match(cli(sb, ["preflight"], { env: NO_LOGIN }).json.problems.join(" "), /GH_TOKEN/);
 });
+
+test("help lists every command, the last ones too", () => {
+  const sb = sandbox();
+  const r = cli(sb, []);
+  assert.equal(r.code, 0);
+  for (const command of ["doctor", "close", "commit-ledger", "report", "hook edit"]) assert.match(r.out, new RegExp(command));
+  assert.doesNotMatch(r.out, /^import /m);
+});
+
+test("spec-check counts a spec with no criteria section as 0 criteria", () => {
+  const sb = sandbox();
+  cli(sb, ["add", "--title", "Thing"]);
+  write(sb.work, "factory/specs/T-001.md", "---\nid: T-001\ntype: feature\nfiles: [src/app.txt]\nline_budget: 10\n---\n## Needs human\nno\n");
+  const r = cli(sb, ["spec-check", "T-001"]);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /0 acceptance criteria/);
+});

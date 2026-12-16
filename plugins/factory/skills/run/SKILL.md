@@ -123,16 +123,16 @@ git -C <path> diff <base>..HEAD there, not the current directory)".
 Do not pass --comment and post nothing. Run every command with git -C <path>
 or cd <path> && ..., and give that path to each agent you start.
 The spec is <absolute path of this repo>/factory/specs/<id>.md. Its limits are
-yours too: change only the files in its `files:` list (and test files), and do
-not use code that its "Out of scope" or "Changes" forbids.
+yours too: change only the files in its `files:` list (and test files and
+docs/modules.md), and do not use code that its "Out of scope" or "Changes"
+forbids.
 A finding is important only if this diff made the bug or made it worse, and
-it happens in normal use. A bug that was there before and this diff did not
-make worse is pre-existing: do not fix it, only list it. A bug in a file that
-is not in `files:` is pre-existing too: list it, do not fix it.
-Also find code in this diff that repeats an existing helper (docs/modules.md
-lists them) or repeats another part of the diff. Mark it "duplicate", and
-replace it with one shared piece of code when the spec's limits allow it.
-Fix only important and duplicate findings. After the fixes, run <commands.check> in <path>. If it passes, commit there
+it happens in normal use. A bug that this diff did not make or make worse, or
+a bug in a file not in `files:`, is pre-existing: list it, do not fix it.
+Also find code in this diff that repeats a helper in <path>/docs/modules.md
+or another part of the diff, and mark it "duplicate".
+Fix only important and duplicate findings. After the fixes, run
+<commands.check> in <path>. If it passes, commit there
 with the message "<id>: code-review fixes". If it fails, undo your changes
 (git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
 Reply with one JSON block:
@@ -163,8 +163,6 @@ Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","v
   fresh builder, `CONTINUE FROM` its branch, and the feedback of each grader
   that failed (important findings only, word for word). With no builds left:
   `factory set <id> needs-human "failed grading <maxRounds> times: <which grader, what>"`.
-
-Do not weigh the graders' findings and do not overrule a FAIL.
 
 ### 8. Approval gate
 For each ticket that passed, first run `factory lines <id> <worktree>`: the

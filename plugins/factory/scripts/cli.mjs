@@ -24,7 +24,7 @@
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
 //   tokens <id>                     tokens used by each logged agent and the helpers it started, per step (JSON)
-//   lines <id> <worktree>           lines added and removed by each step (build, simplify, code review) and round (JSON)
+//   lines <id> <worktree>           lines added and removed by each step (build, code review) and round (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
 //   merge <id> <branch>             the merge queue: push, pull request, CI, merge
 //   close                           send the ledger (factory/) to the default branch
@@ -32,7 +32,7 @@
 //   report [--json]                 yield, rework and escalation numbers
 //   hook edit | hook builder-stop   called by the plugin's hooks, not by people
 //
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -65,8 +65,8 @@ const DEFAULTS = {
   maxDiffLines: 400,
   maxSkippedTests: 0,
   skippedPattern: "(\\d+) skipped",
-  merge: { auto: true, ci: "none"                       , ciTimeoutMinutes: 20, branchPrefix: "factory/" },
-  architect: { specReview: "features"                                   , systemReviewEvery: 3 },
+  merge: { auto: true, ci: "none", ciTimeoutMinutes: 20, branchPrefix: "factory/" },
+  architect: { specReview: "features", systemReviewEvery: 3 },
   migrations: undefined,
 };
 
@@ -173,7 +173,7 @@ function parseTicket(file) {
   return {
     id: fields.id,
     title: fields.title,
-    status: (fields.status ?? "ready"),
+    status: fields.status ?? "ready",
     type: fields.type ?? "feature",
     priority: Number(fields.priority ?? 5),
     depends_on: deps,
@@ -231,7 +231,7 @@ function readSpec(mainRoot, id) {
     const pair = line.match(/^([A-Za-z_]+):\s*(.*)$/);
     if (item && key) {
       if (!Array.isArray(data[key])) data[key] = [];
-      (data[key]            ).push(item[1].replace(/\s+#.*$/, "").trim().replace(/^["'`]|["'`]$/g, ""));
+      data[key].push(item[1].replace(/\s+#.*$/, "").trim().replace(/^["'`]|["'`]$/g, ""));
     } else if (pair) {
       key = pair[1];
       data[key] = pair[2].replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
@@ -258,8 +258,9 @@ function specCheck(id) {
   } else {
     if (!spec.files.length) problems.push("the 'files' list is empty");
     if (spec.line_budget === undefined) problems.push("'line_budget' is missing or not a number");
-    const section = spec.text.match(/## Acceptance criteria\n([\s\S]*?)(?=\n## |$)/)?.[1] ?? "";
-    const criteria = section.split("\n").filter((l) => /^\d+\.\s/.test(l));
+    const criteria = (section(spec.text, "Acceptance criteria") ?? "")
+      .split("\n")
+      .filter((l) => /^\d+\.\s/.test(l));
     if (criteria.length < 1 || criteria.length > 6) problems.push(`${criteria.length} acceptance criteria (need 1 to 6)`);
     const unchecked = criteria.filter((l) => !/\(check:/i.test(l)).length;
     if (unchecked) problems.push(`${unchecked} criteria do not say how they are checked: add (check: ...)`);
@@ -285,11 +286,13 @@ function architectLevel(id, spec) {
   if (spec.type !== "feature") return "none";
   const feature = getTicket(id).feature;
   if (!feature || !existsSync(join(paths().features, `${feature}.md`))) return "full";
-  const section = spec.text.match(/## Choices\n([\s\S]*?)(?=\n## |$)/);
-  if (!section) return "full";
-  const choices = section[1].replace(/^[\s-]+|\s+$/g, "");
+  const choices = section(spec.text, "Choices")?.replace(/^[\s-]+|\s+$/g, "");
+  if (choices === undefined) return "full";
   return !choices || /^none\.?$/i.test(choices) ? "none" : "choices";
 }
+
+// The text under a "## name" heading, or undefined when there is none.
+const section = (text, name) => text.match(new RegExp(`## ${name}\\n([\\s\\S]*?)(?=\\n## |$)`))?.[1];
 
 // Each requirement id that a spec names (FR-n, NFR-n, UC-n) must be in the
 // system specification that /factory:design writes.
@@ -469,8 +472,6 @@ function worktreeOf(branch) {
   return undefined;
 }
 
-// Runs the project's check command and fails it when tests were skipped: a
-// suite that skips its tests (no database, missing key) proves nothing.
 // A new worktree has no installed dependencies (.venv, node_modules): they are
 // not in git. The gate runs the setup command once per worktree, so a build is
 // never lost because a builder did not install them.
@@ -515,6 +516,8 @@ function runCheck(cwd, cfg) {
   return runCommand(command, cwd, cfg);
 }
 
+// Runs a test command and fails it when tests were skipped: a suite that
+// skips its tests (no database, missing key) proves nothing.
 function runCommand(command, cwd, cfg) {
   const r = shell(command, cwd);
   const tail = r.out.split("\n").slice(-15).join("\n");
@@ -636,7 +639,7 @@ function show(id) {
 }
 
 function setStatus(id, status, note) {
-  if (!(STATUSES                     ).includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
+  if (!STATUSES.includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
   const t = getTicket(id);
   const from = t.status;
   t.status = status;
@@ -662,23 +665,25 @@ function add(argv) {
   if (!values.title) fail("add needs --title");
   if (values.feature) featurePlan(values.feature);
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
-  const id = `T-${String((ids.length ? Math.max(...ids) : 0) + 1).padStart(3, "0")}`;
+  const id = nextId("T", ids);
   const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
   mkdirSync(paths().tickets, { recursive: true });
   writeTicket({
     id,
     title: values.title.replace(/\n/g, " "),
     status: "ready",
-    type: values.type ,
+    type: values.type,
     priority: Number(values.priority),
-    depends_on: values.depends .split(",").map((s) => s.trim()).filter(Boolean),
-    source: values.source ,
+    depends_on: values.depends.split(",").map((s) => s.trim()).filter(Boolean),
+    source: values.source,
     feature: values.feature,
     body: `## Request\n\n${body.trim() || values.title}`,
     file: join(paths().tickets, `${id}.md`),
   });
   console.log(id);
 }
+
+const nextId = (prefix, numbers) => `${prefix}-${String(Math.max(0, ...numbers) + 1).padStart(3, "0")}`;
 
 function log(id, stage, json) {
   let data = {};
@@ -700,7 +705,7 @@ function decide(text, ticket) {
   const file = join(paths().factory, "decisions.md");
   const old = existsSync(file) ? readFileSync(file, "utf8") : "# Decisions\n\nA decision is binding until a later decision replaces it.\n";
   const numbers = [...old.matchAll(/^- D-(\d+)/gm)].map((m) => Number(m[1]));
-  const id = `D-${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(3, "0")}`;
+  const id = nextId("D", numbers);
   writeFileSync(file, `${old.trimEnd()}\n- ${id} (${now().slice(0, 10)}${ticket ? `, ${ticket}` : ""}): ${text.replace(/\n/g, " ")}\n`);
   return id;
 }
@@ -721,7 +726,7 @@ function answer(id, text) {
 // The architect reviews the whole system every few merged tickets.
 function reviewDue() {
   const file = join(paths().factory, "last-system-review.json");
-  const last = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8"))) : { commit: "", merged: 0 };
+  const last = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { commit: "", merged: 0 };
   const merged = allTickets().filter((t) => t.status === "merged").length;
   const every = config().architect.systemReviewEvery;
   console.log(JSON.stringify({ due: every > 0 && merged - last.merged >= every, mergedSince: merged - last.merged, every, lastReviewCommit: last.commit }));
@@ -741,7 +746,7 @@ function reviewDone() {
 function builderChanges(mainRoot, worktree) {
   const lineHead = gitIn(mainRoot, ["rev-parse", "HEAD"]).out.trim();
   const base = gitIn(worktree, ["merge-base", "HEAD", lineHead]).out.trim();
-  const changes = new Map ();
+  const changes = new Map();
   for (const row of gitIn(worktree, ["diff", "--numstat", "--no-renames", base]).out.split("\n").filter(Boolean)) {
     const [a, d, path] = row.split("\t");
     changes.set(path, a === "-" ? [0, 0] : [Number(a), Number(d)]);
@@ -778,11 +783,11 @@ function gateChecks(mainRoot, worktree, id, withCheck) {
   addCheck("scope", !outside.length, outside.length ? `changed but not in the spec 'files' list: ${outside.join(", ")}` : "all changed files are in the spec");
 
   // A file that this ticket creates is not yet shared, so it is not a hit.
-  const existed = (p        ) => gitIn(worktree, ["cat-file", "-e", `${base}:${p}`], true).ok;
+  const existed = (p) => gitIn(worktree, ["cat-file", "-e", `${base}:${p}`], true).ok;
   const hit = code.filter((p) => matches(p, cfg.protected) && existed(p)).sort();
   addCheck("protected", spec.touches_protected || !hit.length, !hit.length ? "no protected file changed" : `${spec.touches_protected ? "allowed by the spec" : "protected files changed"}: ${hit.join(", ")}`);
 
-  const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p) [0] - changes.get(p) [1], 0);
+  const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p)[0] - changes.get(p)[1], 0);
   // A few lines over the budget are noted, not failed: a whole new round for
   // one line costs more than the line.
   const over = spec.line_budget === undefined ? 0 : net - spec.line_budget;
@@ -790,7 +795,7 @@ function gateChecks(mainRoot, worktree, id, withCheck) {
   addCheck("line_budget", spec.line_budget !== undefined && over <= allowed, spec.line_budget === undefined ? "line_budget is missing in the spec"
     : `net code lines ${net >= 0 ? "+" : ""}${net}, budget ${spec.line_budget}${over > 0 && over <= allowed ? ` (${over} over the budget, within 5%)` : ""}`);
 
-  const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p) [0], 0);
+  const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p)[0], 0);
   addCheck("tests_added", testLines > 0 || spec.no_test_needed, `${testLines} test lines added`);
 
   if (withCheck) {
@@ -995,7 +1000,7 @@ function pullRequestAndMerge(remoteBranch, sha, title, body) {
   const cfg = config();
   const slug = repoSlug();
   const owner = slug.split("/")[0];
-  let pr                     = gh("GET", `repos/${slug}/pulls`, { head: `${owner}:${remoteBranch}`, state: "open" }).json?.[0]?.number;
+  let pr = gh("GET", `repos/${slug}/pulls`, { head: `${owner}:${remoteBranch}`, state: "open" }).json?.[0]?.number;
   if (!pr) {
     const created = gh("POST", `repos/${slug}/pulls`, { title, head: remoteBranch, base: cfg.defaultBranch, body });
     pr = created.json?.number;
@@ -1041,7 +1046,7 @@ function merge(id, branch) {
     gitIn(root(), ["worktree", "add", "--force", worktree, branch]);
     temporary = true;
   }
-  const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree ], true);
+  const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree], true);
 
   // The branch must hold the latest default branch, so the checks below (and
   // CI) run on the same code that the merge will produce.
@@ -1135,7 +1140,7 @@ function report(argv) {
   }));
   const done = rows.filter((r) => r.outcome !== "in progress");
   const merged = done.filter((r) => r.outcome === "merged");
-  const tally = (items) => items.reduce ((acc, k) => ((acc[k] = (acc[k] ?? 0) + 1), acc), {});
+  const tally = (items) => items.reduce((acc, k) => ((acc[k] = (acc[k] ?? 0) + 1), acc), {});
   const summary = {
     finished: done.length,
     merged: merged.length,
@@ -1150,7 +1155,7 @@ function report(argv) {
   if (argv.includes("--json")) return console.log(JSON.stringify({ summary, tickets: rows }, null, 2));
   if (!rows.length) return console.log("no runs yet");
   console.table(rows.map((r) => ({ ticket: r.ticket, outcome: r.outcome, builds: r.builds, "gate fails": r.gateFails, "grade fails": r.gradeFails.join(" ") || "", minutes: r.minutes ?? "" })));
-  const pct = (a        , b        ) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "n/a");
   console.log(`finished: ${summary.finished}`);
   console.log(`merged: ${summary.merged} (${pct(summary.merged, summary.finished)})`);
   console.log(`merged on the first build: ${summary.mergedOnFirstBuild} (${pct(summary.mergedOnFirstBuild, summary.merged)})`);
@@ -1181,7 +1186,7 @@ function hookEdit() {
   const rel = resolve(file).replace(/\\/g, "/").replace(`${checkout.replace(/\\/g, "/")}/`, "");
   for (const [pattern, command] of Object.entries(loadConfig(configDir).editChecks)) {
     if (!globToRegex(pattern.replace(/\*+/g, "**")).test(rel)) continue;
-    const r = shell(command.replaceAll("{file}", `'${rel.replaceAll("'", "'\\''")}'`), checkout);
+    const r = shell(command.replaceAll("{file}", quote(rel)), checkout);
     if (!r.ok) {
       console.error(`Check failed after editing ${rel} (${command}):\n${r.out.split("\n").slice(0, 30).join("\n")}`);
       process.exit(2);
@@ -1210,7 +1215,6 @@ function hookBuilderStop() {
   writeFileSync(join(worktree, ".factory", "last-gate.json"), JSON.stringify({ at: now(), ...result }, null, 1));
   if (result.pass || blocks >= MAX_BLOCKS) return rmSync(counter, { force: true });
 
-  mkdirSync(dirname(counter), { recursive: true });
   writeFileSync(counter, String(blocks + 1));
   const problems = result.checks.filter((c) => !c.pass).map((c) => `- ${c.check}: ${c.detail}`).join("\n");
   block(`Not done yet (gate attempt ${blocks + 1} of ${MAX_BLOCKS}).\n${problems}\nFix this, commit, then finish with the required report. If the spec cannot be met inside its limits, write 'NOTES: IMPOSSIBLE, <why>' in the report.`);
@@ -1298,6 +1302,6 @@ switch (command) {
     else if (rest[0] === "builder-stop") hookBuilderStop();
     break;
   default:
-    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(0, 29).join("\n"));
+    console.log(readFileSync(new URL(import.meta.url), "utf8").split("\nimport ")[0]);
     process.exit(command ? 1 : 0);
 }

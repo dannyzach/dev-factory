@@ -2,8 +2,9 @@
 
 A Claude Code plugin that builds software from tickets with agents. You file
 tickets. The line writes a spec for each, builds them in parallel, checks
-each build with a script, fixes it with Anthropic's `/code-review`, checks it with two independent graders, and merges what
-passes through pull requests. You get a short report, and only the tickets
+each build with a script, fixes it with Anthropic's `/code-review`, checks
+it with two independent graders, and merges what passes through pull
+requests. You get a short report, and only the tickets
 that need a decision wait for you.
 
 It works the same on a computer and in a Claude Code cloud session.
