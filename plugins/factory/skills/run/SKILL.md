@@ -115,8 +115,15 @@ Then run the gate yourself: `factory gate <id> <worktree>`. It runs
 ### 6. Simplify and code-review station (parallel per ticket)
 Both skills change the code in the worktree, so for one ticket they run one
 after the other: first simplify, then code review. Different tickets run in
-parallel. For each ticket that passed the gate, launch one `general-purpose`
-agent, all in a single message. Prompt:
+parallel.
+
+Simplify runs once per spec: on the first build of the current spec that
+passes the gate. In a later round (a fix after a FAIL, or a build that only
+corrects the gate) skip simplify and start with code review. To know, run
+`factory show <id>`: a `simplify` event after the last `spec` event means it ran.
+
+For each ticket that needs simplify, launch one `general-purpose` agent, all
+in a single message. Prompt:
 
 ```
 Invoke the Skill tool with skill "simplify" and apply what it says.

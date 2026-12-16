@@ -268,6 +268,33 @@ test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.
   assert.match(cli(quiet, ["escalation-check", id2, small.branch]).json.reasons[0], /owner's approval/);
 });
 
+test("escalation-check counts only code lines against maxDiffLines, not test lines", () => {
+  const sb = sandbox({ maxDiffLines: 3 });
+  const id = ticketWithSpec(sb, "Tested", SPEC);
+  const { branch } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "1\n2\n3\n4\n5\n6\n7\n8\n" });
+  const r = cli(sb, ["escalation-check", id, branch]).json;
+  assert.equal(r.mustEscalate, false, JSON.stringify(r.reasons));
+  assert.equal(r.diffLines, 1);
+
+  const id2 = ticketWithSpec(sb, "Big", SPEC);
+  const big = build(sb, id2, { "src/app.txt": "1\n2\n3\n4\n5\n6\n" });
+  assert.match(cli(sb, ["escalation-check", id2, big.branch]).json.reasons.join(), /code diff is 9 lines \(limit 3; tests are not counted\)/);
+});
+
+test("gate lets the code go over line_budget by 5% at most, rounded up", () => {
+  const sb = sandbox();
+  const front = "type: feature\nfiles:\n  - src/app.txt\nno_test_needed: yes\nline_budget: 20";
+  const lines = (n) => `${Array.from({ length: 3 + n }, (_, i) => `l${i}`).join("\n")}\n`;
+  const near = ticketWithSpec(sb, "Near", front);
+  const ok = cli(sb, ["gate", near, build(sb, near, { "src/app.txt": lines(21) }).worktree, "--no-check"]).json;
+  const budget = ok.checks.find((c) => c.check === "line_budget");
+  assert.equal(budget.pass, true, budget.detail);
+  assert.match(budget.detail, /1 over the budget, within 5%/);
+  const far = ticketWithSpec(sb, "Far", front);
+  const bad = cli(sb, ["gate", far, build(sb, far, { "src/app.txt": lines(22) }).worktree, "--no-check"]).json;
+  assert.equal(bad.checks.find((c) => c.check === "line_budget").pass, false);
+});
+
 function approvedBuild(sb, files) {
   const id = ticketWithSpec(sb, "Add a line", SPEC);
   const built = build(sb, id, files);

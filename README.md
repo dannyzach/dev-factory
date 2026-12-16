@@ -26,8 +26,8 @@ ticket -> spec -> architect -> build -> gate -> /simplify -> /code-review --fix 
 | Spec | `spec-writer` agent | A short spec: files to change, existing code to use, code to delete, a line budget, acceptance criteria with a check for each |
 | Architect | `architect` agent, read-only | Is this the right design for the whole system? PASS or BLOCK. Also reviews the whole system every few merges |
 | Build | `builder` agent, in its own git worktree | Builds one ticket. Many builders run at the same time |
-| Gate | the `factory` script | Scope (only the files in the spec), protected files, line budget, tests added, checks pass, no skipped tests |
-| Simplify | Anthropic's `/simplify` skill, in the ticket's worktree | Removes duplicates, old code and needless code from the change |
+| Gate | the `factory` script | Scope (only the files in the spec), protected files, line budget (5% over is allowed), tests added, checks pass, no skipped tests |
+| Simplify | Anthropic's `/simplify` skill, in the ticket's worktree | Removes duplicates, old code and needless code from the change. Once per spec, not in each round |
 | Code review | Anthropic's `/code-review --fix`, in the ticket's worktree | Finds bugs in the change and fixes them. If the checks then fail, it undoes its fixes and the ticket goes back to a builder. Then the gate runs again |
 | Review | two graders in parallel, read-only | `evaluator`: does it meet the spec? `robustness`: how does it fail in real use? They also check the code-review fixes |
 | Approve | `approver` agent + rules in the script | Merge alone, or send to the owner |
@@ -44,7 +44,7 @@ A ticket stops and waits (`needs-human`) when:
 - the architect blocks its design twice;
 - it fails the gate or the reviewers twice;
 - it changes a protected (shared) file, touches a path in `alwaysEscalate`, changes the system
-  specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or is larger than `maxDiffLines`;
+  specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or has more code lines than `maxDiffLines` (test files do not count);
 - the approver sees a change to stored data, permissions, dependencies, or
   something the ticket did not ask for;
 - `merge.auto` is `false` (then each ticket waits for you).
@@ -107,7 +107,7 @@ factory/kaizen.md       the improvement backlog
 | `alwaysEscalate` | Paths that always go to you |
 | `flowDocs` | Documents a builder may update outside its spec's file list |
 | `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. With your own specification, it lists the copies in `docs/spec/` and the features. A change to it always goes to you |
-| `maxDiffLines` | Larger changes go to you (400) |
+| `maxDiffLines` | Changes with more code lines go to you; test files do not count (400) |
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
 | `merge.ci` | `required`: wait for GitHub CI on the pull request. `none`: the line's own checks decide |
