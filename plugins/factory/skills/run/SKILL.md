@@ -1,5 +1,5 @@
 ---
-description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, simplifies them with /simplify, fixes them with /code-review, checks them with a gate script and two graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
+description: Runs the factory line without the owner. Picks ready tickets, writes and reviews specs, builds them in parallel worktrees, fixes them with /code-review, checks them with a gate script and two graders, approves, and merges through pull requests one at a time. Stops only the tickets that need the owner.
 argument-hint: "[F-n | N | ticket-id | all]"
 allowed-tools: Bash(node *)
 ---
@@ -20,16 +20,16 @@ ticket that needs the owner is parked as `needs-human`, and the line goes on
 with the other tickets. The owner answers at the end, in the chat.
 
 ```
-ready -> spec -> architect -> build -> gate -> /simplify -> /code-review --fix -> gate -> 2 graders -> approve -> merge queue -> merged
-                                ^        |                            |              |         |
-                                +--------+----------- FAIL -----------+--------------+---------+   (a fresh builder, at most maxRounds builds)
+ready -> spec -> architect -> build -> gate -> /code-review --fix -> gate -> 2 graders -> approve -> merge queue -> merged
+                              ^        |                             |       |            |
+                              +--------+----------- FAIL ------------+-------+------------+   (a fresh builder, at most maxRounds builds)
 ```
 
 The deterministic steps go through the `factory` command (above). The stations are
 this plugin's subagents: `factory:spec-writer`, `factory:architect`,
 `factory:builder`, `factory:evaluator`, `factory:robustness`,
-`factory:approver`. Two stations use Anthropic's own skills `/simplify` and
-`/code-review`, each run by a `general-purpose` agent.
+`factory:approver`. One station uses Anthropic's own skill `/code-review`,
+run by a `general-purpose` agent.
 
 Each `factory log` of a station's result includes `"agent":"<agentId>"`, the
 id the Agent tool returned for that station's agent. `factory tokens` uses it
@@ -112,33 +112,9 @@ Then run the gate yourself: `factory gate <id> <worktree>`. It runs
   spec is wrong, not the build: `factory set <id> needs-human "<why, in plain words>"`.
   With no builds left: `factory set <id> needs-human "failed the gate <maxRounds> times: <checks>"`.
 
-### 6. Simplify and code-review station (parallel per ticket)
-Both skills change the code in the worktree, so for one ticket they run one
-after the other: first simplify, then code review. Different tickets run in
-parallel.
-
-Simplify runs once per spec: on the first build of the current spec that
-passes the gate. In a later round (a fix after a FAIL, or a build that only
-corrects the gate) skip simplify and start with code review. To know, run
-`factory show <id>`: a `simplify` event after the last `spec` event means it ran.
-
-For each ticket that needs simplify, launch one `general-purpose` agent, all
-in a single message. Prompt:
-
-```
-Invoke the Skill tool with skill "simplify" and apply what it says.
-The code to simplify is the change in the git worktree <absolute worktree path>:
-git -C <path> diff <base>..HEAD. Run every command with git -C <path> or
-cd <path> && ..., and give that path to each agent you start. Change only
-files that this diff already changes. Then run <commands.check> in <path>.
-If it passes, commit there with the message "<id>: simplify". If it fails,
-undo your changes (git -C <path> checkout -- .) and say so.
-Reply: SIMPLIFY: <changed | nothing to change | undone>, and one line on what changed.
-```
-
-Record: `factory log <id> simplify '{"round":<r>,"result":"<changed|nothing|undone>","notes":"<short>","agent":"<agentId>"}'`.
-
-When it is done, launch one more `general-purpose` agent for the ticket. Prompt:
+### 6. Code-review station (parallel)
+For each ticket, launch one `general-purpose` agent, all in a single message.
+Prompt:
 
 ```
 Invoke the Skill tool with skill "code-review", args:
@@ -146,14 +122,21 @@ Invoke the Skill tool with skill "code-review", args:
 git -C <path> diff <base>..HEAD there, not the current directory)".
 Do not pass --comment and post nothing. Run every command with git -C <path>
 or cd <path> && ..., and give that path to each agent you start.
+The spec is <absolute path of this repo>/factory/specs/<id>.md. Its limits are
+yours too: change only the files in its `files:` list (and test files), and do
+not use code that its "Out of scope" or "Changes" forbids.
 A finding is important only if this diff made the bug or made it worse, and
 it happens in normal use. A bug that was there before and this diff did not
-make worse is pre-existing: do not fix it, only list it. Fix only important
-findings. After the fixes, run <commands.check> in <path>. If it passes, commit there
+make worse is pre-existing: do not fix it, only list it. A bug in a file that
+is not in `files:` is pre-existing too: list it, do not fix it.
+Also find code in this diff that repeats an existing helper (docs/modules.md
+lists them) or repeats another part of the diff. Mark it "duplicate", and
+replace it with one shared piece of code when the spec's limits allow it.
+Fix only important and duplicate findings. After the fixes, run <commands.check> in <path>. If it passes, commit there
 with the message "<id>: code-review fixes". If it fails, undo your changes
 (git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
 Reply with one JSON block:
-{"result":"fixed|clean|undone","findings":["<file:line: what, important, pre-existing or nit>"]}
+{"result":"fixed|clean|undone","findings":["<file:line: what, important, duplicate, pre-existing or nit>"]}
 ```
 
 Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undone>","findings":"<short>","agent":"<agentId>"}'`.
@@ -162,7 +145,7 @@ Record: `factory log <id> code-review '{"round":<r>,"result":"<fixed|clean|undon
 - `undone` with an important finding: the bug is still there. Do not go to
   step 7. Handle it like a FAIL there (see the rules at the end of step 7),
   with the important findings as the feedback.
-- Otherwise, if simplify or code review changed code, run the gate again:
+- Otherwise, if code review changed code, run the gate again:
   `factory gate <id> <worktree>`, with the same rules as in step 5. The
   graders in step 7 then check the code with these fixes in it.
 
@@ -210,7 +193,7 @@ the project requires it, and merges.
   `factory set <id> building`, and go back to step 5 for this ticket with
   `CONTINUE FROM: <branch>` and the feedback "Merge conflict with the latest
   default branch. Merge `origin/<default branch>`, resolve, run the checks."
-  It then passes the gate, simplify, code review, the graders and the approver again.
+  It then passes the gate, code review, the graders and the approver again.
   Otherwise `factory set <id> needs-human "merge conflict"`.
 - exit 4 (checks or CI failed): the same as exit 3, with the failure text as feedback.
 - exit 5 (push, pull request or CI could not run): `factory set <id> needs-human "<detail>"`.
@@ -249,8 +232,8 @@ Waiting for you (<n>):
     Your choice: <what each answer does, as A, B, ...>. I recommend: <one option, and why>.
 Not started (<n>): <ids, and why>
 Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
-Tokens: <id>: spec <n>, architect <n>, build <n>, simplify <n>, code review <n>, graders <n>, total <n>  (from `factory tokens`: input + cache write + output; cache read apart)
-Lines, code (tests): <id>: build +<a> −<r> (+<a> −<r>), simplify ..., code review ..., total ...  (from `factory lines`; one entry per round)
+Tokens: <id>: spec <n>, architect <n>, build <n>, code review <n>, graders <n>, total <n>  (from `factory tokens`: input + cache write + output; cache read apart)
+Lines, code (tests): <id>: build +<a> −<r> (+<a> −<r>), code review ..., total ...  (from `factory lines`; one entry per round)
 Recorded as decisions (<n>): <D-id>: <choice>. Say so if one is wrong.
 <one question: "Merge T-002?" or "T-003: A or B?">
 ```

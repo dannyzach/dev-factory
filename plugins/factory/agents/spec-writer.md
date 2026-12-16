@@ -69,7 +69,7 @@ no
 
 - The spec is short: at most 60 lines. Say each thing once.
 - Three to six acceptance criteria. One or two are enough for a small defect or cleanup.
-  The feature-tests ticket has one criterion for each feature test.
+  The feature-tests ticket groups its feature tests into at most six criteria.
   Each one names how it is checked.
 - For a defect, criterion 1 is a test that fails on the code as it is now.
 - `files` is a hard limit. A script fails the build if the builder changes a
@@ -89,8 +89,9 @@ no
 - One ticket is one part of a feature. If the ticket holds two features, spec
   the first and write `needs human, split: <the second part>`.
 - The feature-tests ticket (title `F-n: feature tests`): each feature test in
-  its body is one acceptance criterion, word for word, checked by an automated
-  test. Do not change what a feature test checks; if one cannot be tested,
+  its body becomes one automated test that checks it word for word. Group them
+  into at most six criteria that together name every feature test, for example
+  `1. FT-1 to FT-5 (sign-in and header) pass (check: unit test tests/page/f3-feature.test.mjs)`. Do not change what a feature test checks; if one cannot be tested,
   write `needs human: <which one, and why>`.
 - Write "Needs human: yes, <question>" when the ticket is unclear in a way
   that changes what is built, when it contradicts a decision, or when it
