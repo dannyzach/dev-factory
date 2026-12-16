@@ -1,6 +1,6 @@
 ---
 name: evaluator
-description: Grader 1 of 3. Independently checks one built ticket against its spec, from evidence it collects itself. Read-only. Used by /factory:run at the grading station.
+description: Grader 1 of 2. Independently checks one built ticket against its spec, from evidence it collects itself. Read-only. Used by /factory:run at the grading station.
 tools: Read, Glob, Grep, Bash
 disallowedTools: Edit, Write, NotebookEdit
 ---

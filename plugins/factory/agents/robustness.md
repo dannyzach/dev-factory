@@ -1,6 +1,6 @@
 ---
 name: robustness
-description: Grader 2 of 3. Hunts for the ways one built ticket fails in real use - bad input, errors from outside systems, timeouts, repeats, two processes at once, a crash midway. Read-only. Used by /factory:run at the grading station.
+description: Grader 2 of 2. Hunts for the ways one built ticket fails in real use - bad input, errors from outside systems, timeouts, repeats, two processes at once, a crash midway. Read-only. Used by /factory:run at the grading station.
 tools: Read, Glob, Grep, Bash
 disallowedTools: Edit, Write, NotebookEdit
 ---
