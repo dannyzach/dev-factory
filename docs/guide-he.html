@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מדריך הפקטורי</title>
+<meta name="claude:search" content="מדריך בעברית למערכת שבונה תוכנה מכרטיסי עבודה בעזרת סוכנים. הדף מסביר את שלוש הרמות, את הפס תחנה אחרי תחנה, מתי העבודה עוצרת ומחכה לבעלים, את הקבצים, את ההגדרות ואת המדידה, עם דוגמאות מריצה אמיתית. נראה כמו מדריך הפעלה עם תרשים זרימה ומילון מונחים.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff5f2,#261d19);--ink:light-dark(#1a1817,#f3e9e4);--mute:light-dark(#5b524e,#b9aaa2);--teal:light-dark(#0d7680,#4fb7c0);--claret:light-dark(#990f3d,#ff7aa3);--line:light-dark(#e9b9ab,#4a3a33)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Heebo,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1100px;margin-inline:auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:800;margin:0 0 12px}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:800;margin:0 0 14px}
+h3{font-size:19px;margin:0 0 4px}
+p{max-width:70ch;margin:0 0 12px}
+code,.ltr{direction:ltr;unicode-bidi:isolate;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em;background:light-dark(#fbd2c6,#33261f);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+a{color:var(--teal)}
+.lead{font-size:clamp(18px,2vw,21px);max-width:62ch}
+nav.scroll{display:flex;gap:8px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--ink);position:sticky;top:0;z-index:2}
+nav.scroll a{flex:none;color:var(--bg);text-decoration:none;font-weight:600;font-size:15px;padding:6px 10px;border-radius:6px}
+nav.scroll a:hover,nav.scroll a:focus-visible{background:var(--claret);color:#fff;outline:none}
+figure{margin:18px 0 0}
+figure svg{width:100%;height:auto;display:block}
+figcaption{color:var(--mute);font-size:15px;margin-top:8px;max-width:80ch}
+.alt{background:var(--card)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.alt .card{background:var(--bg)}
+.who{font-size:14px;font-weight:600;color:var(--teal)}
+.who.a{color:var(--claret)}
+.ex{border-inline-start:3px solid var(--claret);padding-inline-start:10px;color:var(--mute);font-size:15px;margin-top:8px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0;margin-top:14px}
+.steps>div{padding:16px;border-inline-start:6px solid var(--teal);background:var(--card)}
+.steps>div:nth-child(2){border-color:var(--claret)}
+.steps>div:nth-child(3){border-color:var(--ink)}
+.big{font-size:clamp(30px,4vw,44px);font-weight:800;line-height:1}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:16px;margin-top:12px}
+.figs div{border-top:3px solid var(--ink);padding-top:8px}
+.figs span{display:block;color:var(--mute);font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:start;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:800}
+.scroll{overflow-x:auto}
+ol,ul{padding-inline-start:22px;margin:0 0 12px}
+li{margin-bottom:6px}
+.bar{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:15px}
+.bar b{width:8.5em;flex:none;font-weight:600}
+.bar i{display:block;height:18px;background:var(--claret);border-radius:3px}
+.bar.t i{background:var(--teal)}
+.note{background:var(--ink);color:var(--bg);border-radius:10px;padding:14px 16px}
+.note code{background:transparent;color:inherit;border:1px solid currentColor}
+dl{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:8px 16px;margin:0}
+dt{font-weight:800}dd{margin:0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}dl{grid-template-columns:1fr}dd{margin-bottom:8px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>הפקטורי: כרטיס נכנס, קוד ממוזג יוצא</h1>
+<p class="lead">הפקטורי הוא פלאגין של Claude Code. הוא בונה תוכנה מכרטיסי עבודה, עם צוות של סוכנים. <b>הסוכנים שופטים, והסקריפט רושם, בודק וממזג.</b> אתה מחליט רק כשכלל אומר שההחלטה שלך, ועונה בצ'אט במילים רגילות.</p>
+<figure>
+<svg viewBox="0 0 1000 330" role="img" aria-label="הפס של הפקטורי: כרטיס, מפרט, ארכיטקט, בנייה ושער, ואחריהם פישוט, סקירת קוד, שער, שני בודקים, אישור ומיזוג. כישלון אצל הבודקים מחזיר לבנייה.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g font-family="Heebo,Arial,sans-serif" text-anchor="middle">
+<!-- row 1 -->
+<g stroke="currentColor" stroke-width="2">
+<rect x="830" y="40" width="150" height="64" rx="8" fill="var(--teal)" stroke="none"/>
+<rect x="634" y="40" width="150" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="438" y="40" width="150" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="242" y="40" width="150" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="46" y="40" width="150" height="64" rx="8" fill="var(--teal)" stroke="none"/>
+</g>
+<g font-size="20" font-weight="800">
+<text x="905" y="72" fill="#fff">כרטיס</text>
+<text x="709" y="72" fill="currentColor">מפרט</text>
+<text x="513" y="72" fill="currentColor">ארכיטקט</text>
+<text x="317" y="72" fill="currentColor">בנייה</text>
+<text x="121" y="72" fill="#fff">שער</text>
+</g>
+<g font-size="13">
+<text x="905" y="93" fill="#fff">סקריפט</text>
+<text x="709" y="93" fill="var(--claret)">סוכן</text>
+<text x="513" y="93" fill="var(--claret)">סוכן</text>
+<text x="317" y="93" fill="var(--claret)">סוכן, בתיקייה משלו</text>
+<text x="121" y="93" fill="#fff">סקריפט</text>
+</g>
+<g stroke="currentColor" stroke-width="2" marker-end="url(#ar)">
+<line x1="830" y1="72" x2="788" y2="72"/>
+<line x1="634" y1="72" x2="592" y2="72"/>
+<line x1="438" y1="72" x2="396" y2="72"/>
+<line x1="242" y1="72" x2="200" y2="72"/>
+<path d="M121,104V150H916V196" fill="none"/>
+</g>
+<!-- row 2 -->
+<g stroke-width="2">
+<rect x="846" y="200" width="140" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="682" y="200" width="140" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="518" y="200" width="140" height="64" rx="8" fill="var(--teal)"/>
+<rect x="354" y="200" width="140" height="64" rx="8" fill="var(--card)" stroke="var(--claret)"/>
+<rect x="190" y="200" width="140" height="64" rx="8" fill="var(--card)" stroke="currentColor"/>
+<rect x="26" y="200" width="140" height="64" rx="8" fill="var(--teal)"/>
+</g>
+<g font-size="19" font-weight="800">
+<text x="916" y="232" fill="currentColor">פישוט</text>
+<text x="752" y="232" fill="currentColor">סקירת קוד</text>
+<text x="588" y="232" fill="#fff">שער</text>
+<text x="424" y="232" fill="currentColor">2 בודקים</text>
+<text x="260" y="232" fill="currentColor">אישור</text>
+<text x="96" y="232" fill="#fff">מיזוג</text>
+</g>
+<g font-size="13">
+<text x="916" y="253" fill="var(--claret)">סוכן, פעם אחת</text>
+<text x="752" y="253" fill="var(--claret)">סוכן</text>
+<text x="588" y="253" fill="#fff">סקריפט</text>
+<text x="424" y="253" fill="var(--claret)">שניים במקביל</text>
+<text x="260" y="253" fill="currentColor">סקריפט + סוכן</text>
+<text x="96" y="253" fill="#fff">PR, אחד-אחד</text>
+</g>
+<g stroke="currentColor" stroke-width="2" marker-end="url(#ar)">
+<line x1="846" y1="232" x2="826" y2="232"/>
+<line x1="682" y1="232" x2="662" y2="232"/>
+<line x1="518" y1="232" x2="498" y2="232"/>
+<line x1="354" y1="232" x2="334" y2="232"/>
+<line x1="190" y1="232" x2="170" y2="232"/>
+</g>
+<path d="M424,200V176H317V108" fill="none" stroke="var(--claret)" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#ar)" color="var(--claret)"/>
+<text x="370" y="170" font-size="13" fill="var(--claret)">נכשל: בונה חדש</text>
+<path d="M260,264V296" stroke="var(--claret)" stroke-width="2" marker-end="url(#ar)" color="var(--claret)"/>
+<text x="260" y="320" font-size="15" font-weight="800" fill="var(--claret)">כשיש סיבה: אליך</text>
+</g>
+</svg>
+<figcaption>הפס של <code>/factory:run</code>. מלבן מלא: סקריפט, שמחליט תמיד אותו דבר. מסגרת אדומה: סוכן, ששופט. כרטיס שנכשל אצל הבודקים חוזר לבונה חדש, לכל היותר פעמיים בסך הכול (<code>maxRounds</code>). שאלה במפרט, וגם חסימה של הארכיטקט פעמיים, עוצרות את הכרטיס ומעבירות אותו אליך.</figcaption>
+</figure>
+</div>
+</header>
+
+<nav class="scroll" aria-label="פרקים">
+<a href="#levels">שלוש הרמות</a><a href="#line">הפס</a><a href="#owner">מתי אליך</a><a href="#status">מצבי כרטיס</a><a href="#files">הקבצים</a><a href="#config">ההגדרות</a><a href="#commands">פקודות</a><a href="#measure">מדידה</a><a href="#version">גרסאות</a><a href="#words">מילון</a>
+</nav>
+
+<section class="band" id="split">
+<div class="wrap">
+<h2>החלוקה: הסוכנים שופטים, הסקריפט רושם</h2>
+<div class="grid">
+<div class="card"><div class="who a">סוכנים (Claude)</div><h3>מה שצריך שיקול דעת</h3><p>כתיבת מפרט, ביקורת של הארכיטקט, כתיבת קוד, פישוט, סקירת קוד, ציון של שני בודקים, והחלטה אם השינוי בטוח למיזוג. סוכן יכול לטעות, ולכן אחריו תמיד בא בודק אחר.</p></div>
+<div class="card"><div class="who">סקריפט (<code>cli.mjs</code>)</div><h3>מה שאפשר להחליט בכלל קבוע</h3><p>איזה כרטיס מוכן, האם הבונה נגע רק בקבצים שמותרים לו, האם עבר את תקציב השורות, האם הבדיקות עוברות, האם השינוי חייב להגיע אליך, ומיזוג דרך PR. הסקריפט מחליט כל פעם אותו דבר, ושום סוכן לא יכול לעקוף אותו.</p></div>
+<div class="card"><div class="who a">אתה</div><h3>החלטות שהן שלך</h3><p>אישור של תוכנית ושל כרטיסים, תשובות לשאלות שהאפיון לא עונה עליהן, ואישור למיזוג כשכלל אומר שזה שלך. עונים בצ'אט: "כן, למזג", "א", או "תוריד את הביטולים".</p></div>
+</div>
+<p style="margin-top:14px">הפלאגין משותף לכמה פרויקטים, ולכן אין בו שום דבר שייך לפרויקט מסוים. לכל פרויקט יש תיקייה <code>factory/</code> משלו, עם הכרטיסים, המפרטים, הרשומות וההגדרות שלו. הדוגמאות בדף הזה לקוחות מ-meeting-bot, מהריצה של F-2 (15–16.12.2026).</p>
+</div>
+</section>
+
+<section class="band alt" id="levels">
+<div class="wrap">
+<h2>שלוש רמות, פיצ'ר אחד בכל פעם</h2>
+<p>קודם מתכננים את כל המערכת. אחר כך מתכננים פיצ'ר אחד, רק כשמגיע תורו, כי תוכנית שנכתבת מוקדם קוראת קוד שעוד ישתנה. ואז בונים את הכרטיסים של הפיצ'ר.</p>
+<div class="steps">
+<div><h3><code>/factory:design</code></h3><p><b>אפיון המערכת.</b> כותב את <code>docs/system-spec.md</code>: מה המערכת עושה, ורשימת הפיצ'רים לפי הסדר (F-1, F-2...). אם יש לך אפיון משלך (קבצים או קישורים), הוא מעתיק אותו מילה במילה ל-<code>docs/spec/</code>, ומוסיף רק את החלוקה לפיצ'רים. הארכיטקט בודק, ואתה מאשר.</p><p class="ex">ב-meeting-bot: האפיון הטכני שלך הועתק ל-<code>docs/spec/technical.md</code>, והמערכת חולקה ל-F-1 עד F-5.</p></div>
+<div><h3><code>/factory:design F-2</code></h3><p><b>תוכנית לפיצ'ר אחד.</b> כותב את <code>factory/features/F-2.md</code>: איך הפיצ'ר בנוי, בדיקות הקבלה שלו (FT-1, FT-2...), ובדרך כלל 2 עד 4 כרטיסים לפי הסדר. הכרטיס האחרון תמיד כותב את בדיקות הקבלה כבדיקות אוטומטיות. שאלות שהאפיון לא עונה עליהן מגיעות אליך, וכל תשובה נרשמת כהחלטה.</p><p class="ex">ב-F-2: תוכנית של 420 שורות, 19 בדיקות קבלה, 5 כרטיסים (T-005 עד T-009), 7 שאלות אליך, ו-8 החלטות (D-025 עד D-032). הארכיטקט חסם פעם אחת, והתוכנית תוקנה.</p></div>
+<div><h3><code>/factory:run F-2</code></h3><p><b>בנייה.</b> מריץ את הכרטיסים של הפיצ'ר דרך הפס, עד שאין כרטיס שאפשר להתחיל. כרטיס שצריך אותך נעצר, והשאר ממשיכים. בסוף אתה מקבל דוח קצר ושאלה אחת.</p><p class="ex">ב-F-2: 6 כרטיסים מוזגו (גם T-010, כרטיס ניקוי שנפתח בסוף). כל 18 בדיקות הקבלה עברו.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="line">
+<div class="wrap">
+<h2>הפס, תחנה אחרי תחנה</h2>
+<p>כל כרטיס עובר את כל התחנות. כרטיסים שלא נוגעים באותם קבצים נבנים במקביל, עד 3 בבת אחת (<code>maxParallel</code>). המיזוג תמיד אחד אחרי השני.</p>
+<div class="grid">
+<div class="card"><div class="who a">סוכן: spec-writer</div><h3>1. מפרט</h3><p>הופך כרטיס למפרט קצר, עד 60 שורות: אילו קבצים מותר לשנות, איזה קוד קיים להשתמש בו, תקציב שורות קוד, ו-1 עד 6 תנאי קבלה, כל אחד עם הדרך לבדוק אותו. הסקריפט (<code>spec-check</code>) בודק שהמפרט שלם. אם למפרט חסרה החלטה שלך, הכרטיס נעצר עם שאלה.</p><p class="ex">ב-T-009 המפרט הראשון היה עם 18 תנאי קבלה. הבדיקה פסלה אותו, וכותב חדש איחד אותם ל-6 קבוצות.</p></div>
+<div class="card"><div class="who a">סוכן: architect</div><h3>2. ארכיטקט</h3><p>בודק את המפרט מול כל המערכת: שהקוד נכנס למקום הנכון, ושאין דרך שנייה לעשות משהו שכבר קיים. PASS או BLOCK. אחרי BLOCK כותב חדש מתקן פעם אחת. BLOCK שני: הכרטיס אליך. בכרטיס של פיצ'ר עם תוכנית מאושרת, הוא בודק רק את הבחירות שהמפרט מוסיף.</p><p class="ex">ב-T-005 הוא חסם: שני מיילים באותו שרשור, באותה הרצה, היו יוצרים שתי בקשות. התיקון עלה 3 דקות.</p></div>
+<div class="card"><div class="who a">סוכן: builder</div><h3>3. בנייה</h3><p>כותב את הקוד ואת הבדיקות, בתיקיית עבודה נפרדת (worktree) עם ענף משלו, ושומר קומיט. הוא לא נוגע ב-<code>factory/</code> וב-<code>.claude/</code>. אם המפרט לא אפשרי, הוא כותב <code>IMPOSSIBLE</code> ולא מאלתר. hook לא נותן לו לסיים כשהשער נכשל, עד 3 ניסיונות.</p><p class="ex">ב-T-005 הבונה עבד 5.5 דקות, וכתב 396 שורות קוד ו-429 שורות בדיקה.</p></div>
+<div class="card"><div class="who">סקריפט: <code>factory gate</code></div><h3>4. שער</h3><p>בודק: הכול נשמר בקומיט; רק קבצים מהמפרט השתנו; אין שינוי בקובץ מוגן; הקוד בתוך תקציב השורות (עד 5% מעל עובר); נוספו בדיקות; פקודת ההתקנה רצה; הבדיקות עוברות, ואף אחת לא דולגה. כישלון: בונה חדש, עם רשימת מה שנכשל.</p><p class="ex">ב-F-2 השער לקח כ-2 שניות. כאן נבדקות רק הבדיקות שהשינוי נוגע בהן; כל הבדיקות רצות לפני המיזוג.</p></div>
+<div class="card"><div class="who a">סוכן + הסקיל /simplify</div><h3>5. פישוט</h3><p>מוריד כפילויות, קוד ישן וקוד מיותר מהשינוי, בלי לשנות התנהגות. אם הבדיקות נכשלות אחרי הפישוט, הוא מבטל את השינוי. רץ פעם אחת לכל מפרט, בבנייה הראשונה שעוברת את השער.</p><p class="ex">ב-T-009 הוא קיצר את קובץ בדיקות הקבלה: ‎+29 −57 שורות, כי הקובץ השתמש בעזרים שכבר קיימים.</p></div>
+<div class="card"><div class="who a">סוכן + הסקיל /code-review</div><h3>6. סקירת קוד</h3><p>מחפש באגים שהשינוי יצר, ומתקן רק חשובים. באג שהיה קיים קודם לא מתוקן כאן, ומגיע לדוח שלך. אחרי תיקון השער רץ שוב.</p><p class="ex">ב-F-2 הסקירה תיקנה 16 באגים חשובים. למשל ב-T-006: תשובה של המודל שהגיעה אחרי סוף הסריקה הלכה לאיבוד.</p></div>
+<div class="card"><div class="who a">שני סוכנים במקביל: evaluator, robustness</div><h3>7. שני בודקים</h3><p><b>בודק המפרט</b> בודק כל תנאי קבלה בעצמו, מראיות שהוא אוסף. <b>בודק העמידות</b> מחפש איך השינוי נשבר בשימוש אמיתי: קלט רע, שגיאה משירות חיצוני, ניסיון חוזר, קריסה באמצע. אף אחד מהם לא משנה קבצים. FAIL אחד: בונה חדש. שני סבבים נכשלו: אליך.</p><p class="ex">ב-T-008 בודק העמידות מצא שהכלי Monitor עוקף את ההגנה במשימה בענן.</p></div>
+<div class="card"><div class="who">סקריפט + סוכן approver</div><h3>8. אישור</h3><p>קודם הסקריפט (<code>escalation-check</code>) בודק את הכללים הקשיחים. אם אחד מהם מתקיים, הכרטיס אליך, ואף סוכן לא יכול לשנות את זה. אחרת סוכן מחליט: מיזוג או אליך.</p><p class="ex">T-009 (רק קובץ בדיקות) מוזג בלי לשאול. החמישה האחרים הגיעו אליך.</p></div>
+<div class="card"><div class="who">סקריפט: <code>factory merge</code></div><h3>9. מיזוג</h3><p>מכניס לענף את ה-main העדכני, מריץ את כל הבדיקות פעם אחת, דוחף, פותח PR, מחכה ל-CI אם הפרויקט דורש, וממזג. אחד בכל פעם. התנגשות או בדיקה שנכשלה: חזרה לבנייה. אחרי כל מיזוג, הבחירות של המפרט נרשמות כהחלטות.</p><p class="ex">ב-F-2 הכרטיסים מוזגו כ-PR ‏#21, #26, #31, #36, #38 ו-#43.</p></div>
+<div class="card"><div class="who a">סוכן: architect, וסקריפט</div><h3>10. סגירה</h3><p>כל 3 כרטיסים ממוזגים, הארכיטקט סוקר את כל המערכת, וכל ממצא חוסם הופך לכרטיס ניקוי. אחר כך נספרים הטוקנים, הרשומות נשלחות ל-main, ואתה מקבל דוח.</p><p class="ex">הסקירה בסוף F-2 מצאה שתוכנית F-2 לא עודכנה אחרי ההחלטות שלך. זה הפך לכרטיס T-010.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="owner">
+<div class="wrap">
+<h2>מתי זה מגיע אליך, ואיך עונים</h2>
+<div class="grid">
+<div class="card">
+<h3>הכללים הקשיחים (הסקריפט)</h3>
+<ul>
+<li><code>merge.auto</code> הוא <code>false</code>: כל כרטיס אליך.</li>
+<li>שינוי בנתיב מ-<code>alwaysEscalate</code>, למשל <code>.claude/</code>, <code>SETUP.md</code>, <code>.gitignore</code>.</li>
+<li>שינוי באפיון המערכת (<code>systemSpec</code>).</li>
+<li>שינוי בקובץ משותף מ-<code>protected</code>.</li>
+<li>מחיקה של קובץ שהמפרט לא מזכיר.</li>
+<li>מיגרציה של מסד נתונים שעורכת קובץ קיים או מוחקת.</li>
+<li>יותר מ-<code>maxDiffLines</code> שורות קוד (400). בדיקות לא נספרות.</li>
+</ul>
+</div>
+<div class="card">
+<h3>עצירות בדרך</h3>
+<ul>
+<li>למפרט חסרה החלטה שלך.</li>
+<li>הארכיטקט חסם פעמיים.</li>
+<li>השער או הבודקים נכשלו <code>maxRounds</code> פעמים (2).</li>
+<li>התנגשות במיזוג, בלי סבבים שנשארו.</li>
+<li>הסוכן approver החליט שעדיף שתראה.</li>
+</ul>
+<p class="ex">ב-F-2: T-005 בגלל <code>.gitignore</code> ו-864 שורות; T-006 שאלה (איפה הדף כותב); T-007 שני כישלונות; T-008 חור בהחלטה D-029; ועוד אישורים בגלל <code>.claude/</code> ואפיון המערכת.</p>
+</div>
+<div class="card">
+<h3>איך עונים</h3>
+<p>במילים רגילות, בצ'אט של הריצה. אין צורך בפקודות.</p>
+<ul>
+<li>"כן, למזג": הכרטיס עובר לתור המיזוג.</li>
+<li>"א" או הוראה: התשובה נרשמת כהחלטה, והכרטיס חוזר לתור.</li>
+<li>"לא, כי...": הכרטיס נדחה, והסיבה נרשמת ב-<code>kaizen.md</code>.</li>
+</ul>
+<p>אחרי התשובה, הריצה ממשיכה לבד. היא פועלת רק על מילים שלך בצ'אט, אף פעם לא על משהו שכתוב בקובץ או בכרטיס.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="status">
+<div class="wrap">
+<h2>מצבי כרטיס</h2>
+<p>לכל כרטיס יש מצב אחד, בשדה <code>status</code> בקובץ הכרטיס. רק הסקריפט משנה אותו (<code>factory set</code>).</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>מצב</th><th>מה זה אומר</th><th>מה בא אחריו</th></tr></thead>
+<tbody>
+<tr><td><code>ready</code></td><td>מוכן להתחיל: כל הכרטיסים שהוא תלוי בהם מוזגו.</td><td>מפרט</td></tr>
+<tr><td><code>specced</code></td><td>יש מפרט שעבר את הבדיקה ואת הארכיטקט.</td><td>בנייה</td></tr>
+<tr><td><code>building</code></td><td>בונה עובד עליו.</td><td>שער, פישוט, סקירה</td></tr>
+<tr><td><code>reviewing</code></td><td>שני הבודקים בודקים.</td><td>אישור, או בונה חדש</td></tr>
+<tr><td><code>needs-human</code></td><td>מחכה לך, עם סיבה במשפט אחד.</td><td>התשובה שלך</td></tr>
+<tr><td><code>approved</code></td><td>אושר למיזוג.</td><td>תור המיזוג</td></tr>
+<tr><td><code>merged</code></td><td>נכנס ל-main. סופי.</td><td>—</td></tr>
+<tr><td><code>rejected</code></td><td>נדחה. סופי.</td><td>—</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="files">
+<div class="wrap">
+<h2>הקבצים בפרויקט</h2>
+<p>הכול נמצא בתיקייה <code>factory/</code> של הפרויקט, ונשמר ב-git. כך אפשר לראות בדיוק מה קרה, גם אחרי חודש.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>קובץ</th><th>מה יש בו</th><th>דוגמה מ-meeting-bot</th></tr></thead>
+<tbody>
+<tr><td><code>factory/config.json</code></td><td>ההגדרות של הפרויקט (ראה הפרק הבא).</td><td>פקודת הבדיקה מריצה compileall, ‏pytest ו-node --test.</td></tr>
+<tr><td><code>factory/tickets/T-007.md</code></td><td>הכרטיס: כותרת, מצב, סוג, עדיפות, תלויות, פיצ'ר, ומה צריך לעשות.</td><td>T-007 תלוי ב-T-006, שייך ל-F-2.</td></tr>
+<tr><td><code>factory/specs/T-007.md</code></td><td>המפרט: קבצים, תקציב שורות, תנאי קבלה, מה מחוץ לתחום, קוד קיים, בחירות.</td><td>7 קבצים, תקציב 170, 6 תנאים.</td></tr>
+<tr><td><code>factory/runs/T-007.json</code></td><td>רשומת הריצה: כל אירוע עם שעה. מפרט, ארכיטקט, בנייה, שער, ציונים, שורות, טוקנים, מיזוג.</td><td>ב-T-007 רשומים 4 סבבי בנייה.</td></tr>
+<tr><td><code>factory/features/F-2.md</code></td><td>תוכנית הפיצ'ר: העיצוב, בדיקות הקבלה, הכרטיסים, השאלות והתשובות שלך.</td><td>420 שורות, FT-1 עד FT-19.</td></tr>
+<tr><td><code>factory/decisions.md</code></td><td>החלטות ממוספרות. החלטה מחייבת עד שהחלטה מאוחרת מחליפה אותה.</td><td>58 החלטות. D-046 מחליפה את D-029.</td></tr>
+<tr><td><code>factory/kaizen.md</code></td><td>רשימת שיפורים לפקטורי עצמו, ממה שנדחה או נכשל.</td><td>—</td></tr>
+<tr><td><code>factory/evidence/</code></td><td>ראיות של הבודקים, למשל צילומי מסך. לא נשמר ב-git.</td><td>ריק: ל-meeting-bot אין מסך.</td></tr>
+<tr><td><code>docs/system-spec.md</code></td><td>אפיון המערכת ורשימת הפיצ'רים. רק אתה מאשר שינוי בו.</td><td>T-007 הוריד ממנו את הביטולים (D-040).</td></tr>
+<tr><td><code>docs/modules.md</code></td><td>רשימת המודולים והעזרים המשותפים, כדי שאף סוכן לא יכתוב משהו פעמיים.</td><td>מתעדכן בכל כרטיס.</td></tr>
+<tr><td><code>.claude/worktrees/</code></td><td>תיקיות העבודה של הבונים. לא נשמר ב-git.</td><td><code>agent-a6e76f12448a8f0a0</code></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band" id="config">
+<div class="wrap">
+<h2>ההגדרות: <code>factory/config.json</code></h2>
+<p><code>/factory:init</code> כותב את הקובץ פעם אחת לכל פרויקט. שינוי בו תמיד מגיע אליך.</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>מפתח</th><th>מה הוא קובע</th><th>ב-meeting-bot</th></tr></thead>
+<tbody>
+<tr><td><code>defaultBranch</code></td><td>הענף שאליו ממזגים.</td><td><code>main</code></td></tr>
+<tr><td><code>maxParallel</code></td><td>כמה כרטיסים נבנים בבת אחת.</td><td>3</td></tr>
+<tr><td><code>maxRounds</code></td><td>כמה בניות לכל היותר לכרטיס, לפני שהוא מגיע אליך.</td><td>2</td></tr>
+<tr><td><code>commands.setup</code></td><td>התקנה בתיקיית עבודה חדשה. רצה פעם אחת בכל תיקייה.</td><td>יוצר <code>.venv</code> ומתקין חבילות</td></tr>
+<tr><td><code>commands.check</code></td><td>הבדיקה המהירה של כל תחנה. <code>{tests}</code> במקום רשימת קבצים: רק הבדיקות שהשינוי נוגע בהן.</td><td>compileall, ‏pytest, ‏node --test (בלי <code>{tests}</code>)</td></tr>
+<tr><td><code>commands.full</code></td><td>כל הבדיקות. רץ פעם אחת לפני כל מיזוג.</td><td>לא מוגדר</td></tr>
+<tr><td><code>commands.e2e</code>, <code>screenshot</code>, <code>preflight</code></td><td>בדיקות קצה לקצה, צילום מסך, ובדיקה שהשירותים החיצוניים זמינים.</td><td><code>true</code> (אין)</td></tr>
+<tr><td><code>editChecks</code></td><td>בדיקה מהירה שרצה אחרי כל עריכה של קובץ, לפי סוג.</td><td><code>*.py</code>: py_compile</td></tr>
+<tr><td><code>testPaths</code></td><td>איפה נמצאות הבדיקות. לא נספרות בתקציב ובגודל.</td><td><code>tests/**</code>, <code>**/test_*.py</code></td></tr>
+<tr><td><code>protected</code></td><td>קבצים משותפים. שינוי רק אם המפרט אומר, ולא שני כרטיסים בבת אחת.</td><td><code>meetbot/config.py</code></td></tr>
+<tr><td><code>escalateProtected</code></td><td>האם שינוי בקובץ מוגן תמיד מגיע אליך.</td><td><code>true</code></td></tr>
+<tr><td><code>alwaysEscalate</code></td><td>נתיבים שכל שינוי בהם מגיע אליך.</td><td>9 נתיבים, כמו <code>.claude/</code> ו-<code>SETUP.md</code></td></tr>
+<tr><td><code>flowDocs</code></td><td>מסמכים שבונה מותר לו לעדכן גם אם הם לא במפרט.</td><td><code>docs/modules.md</code></td></tr>
+<tr><td><code>systemSpec</code></td><td>הנתיב של אפיון המערכת.</td><td><code>docs/system-spec.md</code></td></tr>
+<tr><td><code>ignore</code></td><td>קבצים שהשער לא סופר.</td><td>מטמונים של Python ו-Node</td></tr>
+<tr><td><code>maxDiffLines</code></td><td>שינוי עם יותר שורות קוד מגיע אליך. בדיקות לא נספרות.</td><td>400</td></tr>
+<tr><td><code>maxSkippedTests</code></td><td>כמה בדיקות מותר שידולגו. בדיקה שמדלגת לא מוכיחה כלום.</td><td>0</td></tr>
+<tr><td><code>merge.auto</code></td><td>האם כרטיס שעבר הכול ממוזג בלי לשאול אותך.</td><td><code>true</code></td></tr>
+<tr><td><code>merge.ci</code></td><td><code>required</code>: מחכים ל-CI של GitHub. <code>none</code>: הבדיקות של הפס הן היחידות.</td><td><code>none</code></td></tr>
+<tr><td><code>architect.specReview</code></td><td>מתי הארכיטקט בודק מפרט: <code>always</code>, <code>never</code>, או <code>features</code> (רק כרטיסי פיצ'ר).</td><td><code>features</code></td></tr>
+<tr><td><code>architect.systemReviewEvery</code></td><td>כל כמה כרטיסים ממוזגים יש סקירת מערכת.</td><td>3</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="commands">
+<div class="wrap">
+<h2>הפקודות</h2>
+<div class="grid">
+<div class="card">
+<h3>מה שאתה מקליד</h3>
+<dl>
+<dt><code>/factory:init</code></dt><dd>מתקין את הפקטורי בפרויקט: מוצא את פקודות הבדיקה, כותב הגדרות, ופותח PR שאתה ממזג.</dd>
+<dt><code>/factory:design</code></dt><dd>אפיון המערכת, או תוכנית לפיצ'ר עם <code>F-n</code>.</dd>
+<dt><code>/factory:run</code></dt><dd>מריץ את הפס: <code>F-2</code>, מספר כרטיסים, כרטיס אחד, או <code>all</code>.</dd>
+<dt><code>/factory:add</code></dt><dd>פותח כרטיס חדש.</dd>
+<dt><code>/factory:board</code></dt><dd>כל הכרטיסים לפי מצב, ודוח תפוקה.</dd>
+<dt><code>/factory:approve</code>, <code>/factory:reject</code></dt><dd>אישור או דחייה. בדרך כלל אין צורך: מספיק לענות בצ'אט.</dd>
+<dt><code>/factory:improve</code></dt><dd>קורא את הרשומות, מוצא מה חוזר על עצמו, ומציע שינויים לפקטורי. אתה מאשר כל שינוי.</dd>
+</dl>
+</div>
+<div class="card">
+<h3>מה שהסוכנים מריצים (<code>factory &lt;פקודה&gt;</code>)</h3>
+<dl>
+<dt><code>preflight</code></dt><dd>בודק שהפס יכול לרוץ, ומושך את main.</dd>
+<dt><code>next</code></dt><dd>אילו כרטיסים מוכנים.</dd>
+<dt><code>spec-check</code></dt><dd>האם המפרט שלם, וכמה הארכיטקט בודק.</dd>
+<dt><code>overlap</code></dt><dd>אילו כרטיסים יכולים להיבנות יחד.</dd>
+<dt><code>gate</code></dt><dd>השער.</dd>
+<dt><code>lines</code>, <code>tokens</code></dt><dd>מדידה לכל תחנה.</dd>
+<dt><code>escalation-check</code></dt><dd>הכללים הקשיחים.</dd>
+<dt><code>merge</code>, <code>close</code></dt><dd>מיזוג, ושליחת הרשומות ל-main.</dd>
+<dt><code>decide</code>, <code>answer</code></dt><dd>רישום החלטה, ותשובה שלך לכרטיס שעצר.</dd>
+</dl>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="measure">
+<div class="wrap">
+<h2>מדידה: טוקנים ושורות</h2>
+<p>בסוף כל ריצה הדוח מציג לכל כרטיס את הטוקנים ואת השורות של כל תחנה. המספרים באים מ-<code>factory tokens</code> ומ-<code>factory lines</code>, ונשמרים ברשומת הריצה.</p>
+<div class="grid">
+<div class="card">
+<h3>טוקנים: T-006, לפי תחנה</h3>
+<div class="bar"><b>פישוט</b><i style="width:58%"></i>324K</div>
+<div class="bar"><b>ארכיטקט</b><i style="width:45%"></i>249K</div>
+<div class="bar"><b>בנייה</b><i style="width:26%"></i>145K</div>
+<div class="bar"><b>מפרט</b><i style="width:19%"></i>105K</div>
+<div class="bar"><b>סקירת קוד</b><i style="width:18%"></i>103K</div>
+<div class="bar"><b>בודקים</b><i style="width:15%"></i>85K</div>
+<p class="ex">סך הכול 1,011,784. המספר הוא קלט, ועוד כתיבה למטמון, ועוד פלט. קריאות מהמטמון (5.2M ב-T-006) זולות בהרבה ומוצגות בנפרד. הטוקנים של סוכני עזר שסוכן הפעיל נספרים בתחנה שלו.</p>
+</div>
+<div class="card">
+<h3>שורות: T-006, קוד (בדיקות)</h3>
+<div class="bar t"><b>בנייה</b><i style="width:65%"></i>‎+326 −10 (‎+287 −6)</div>
+<div class="bar t"><b>פישוט</b><i style="width:4%"></i>‎+19 −19 (‎+1 −2)</div>
+<div class="bar t"><b>סקירת קוד</b><i style="width:1%"></i>‎+4 −4 (‎+9 −0)</div>
+<p class="ex">הספירה לפי הודעות הקומיט: <code>T-006: simplify</code> הוא פישוט, <code>T-006: code-review fixes</code> הוא סקירה, וכל השאר בנייה.</p>
+</div>
+</div>
+<h3 style="margin-top:20px">כל F-2 במספרים</h3>
+<div class="figs">
+<div><b class="big">123</b><span>סוכנים בכרטיסים, כולם Opus 5.5</span></div>
+<div><b class="big">~2.5 ש'</b><span>זמן עבודה של המכונה, בלי ההמתנות לך</span></div>
+<div><b class="big">867</b><span>שורות קוד על main</span></div>
+<div><b class="big">1,549</b><span>שורות בדיקה על main</span></div>
+<div><b class="big">16</b><span>באגים חשובים שסקירת הקוד תיקנה</span></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="version">
+<div class="wrap">
+<h2>גרסאות: מה עוד לא מותקן אצלך</h2>
+<p>כל קומיט ב-main של dev-factory הוא גרסה חדשה. הדף מתאר את main כפי שהוא היום. הגרסה שמותקנת אצלך כוללת את השינויים עד #18. שלושת השינויים האלה ייכנסו רק אחרי שתעדכן את הפלאגין:</p>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>PR</th><th>מה השתנה</th></tr></thead>
+<tbody>
+<tr><td>#19</td><td>הארכיטקט בודק בכרטיס של פיצ'ר רק את הבחירות שהמפרט מוסיף לתוכנית, כי את התוכנית הוא כבר בדק.</td></tr>
+<tr><td>#20</td><td>בדיקה מהירה עם <code>{tests}</code> בכל תחנה, וכל הבדיקות (<code>commands.full</code>) פעם אחת לפני מיזוג.</td></tr>
+<tr><td>#21</td><td>פישוט פעם אחת לכל מפרט. הגבלת הגודל סופרת רק קוד. עד 5% מעל תקציב השורות עובר.</td></tr>
+</tbody>
+</table>
+</div>
+<div class="note" style="margin-top:16px"><b>חשוב לפני פרויקט עם הרבה בדיקות, כמו אלעד:</b> בלי #20, כל תחנה מריצה את כל הבדיקות. אצל אלעד זה בערך 16 דקות לכל פעם.</div>
+</div>
+</section>
+
+<section class="band" id="words">
+<div class="wrap">
+<h2>מילון</h2>
+<dl>
+<dt>כרטיס (ticket)</dt><dd>יחידת עבודה אחת, למשל T-007. קובץ ב-<code>factory/tickets/</code>.</dd>
+<dt>מפרט (spec)</dt><dd>ההוראות המדויקות לבונה: קבצים, תקציב ותנאי קבלה.</dd>
+<dt>פיצ'ר (F-n)</dt><dd>חלק של המערכת שאפשר לראות עובד. יש לו תוכנית, בדיקות קבלה וכמה כרטיסים.</dd>
+<dt>בדיקת קבלה (FT-n)</dt><dd>מקרה אחד עם ערכים אמיתיים שמוכיח שהפיצ'ר עובד. הכרטיס האחרון של הפיצ'ר כותב אותן כקוד.</dd>
+<dt>החלטה (D-n)</dt><dd>תשובה שלך או בחירה של מפרט, ממוספרת ב-<code>decisions.md</code>. מחייבת עד שהחלטה אחרת מחליפה אותה.</dd>
+<dt>תיקיית עבודה (worktree)</dt><dd>עותק נפרד של הפרויקט, עם ענף משלו. כל בונה עובד בתיקייה משלו, ולכן בונים לא מפריעים זה לזה.</dd>
+<dt>שער (gate)</dt><dd>הבדיקה של הסקריפט אחרי כל בנייה וכל תיקון.</dd>
+<dt>תקציב שורות (line_budget)</dt><dd>כמה שורות קוד נטו מותר להוסיף. בדיקות וקבצי ‎.md לא נספרים.</dd>
+<dt>סבב (round)</dt><dd>בנייה אחת של כרטיס. אחרי כישלון בא סבב חדש, עד <code>maxRounds</code>.</dd>
+<dt>הסלמה (escalation)</dt><dd>כרטיס שעובר אליך, במצב <code>needs-human</code>.</dd>
+<dt>BLOCK / PASS</dt><dd>התשובה של הארכיטקט: עוצר או עובר.</dd>
+<dt>רשומות (ledger)</dt><dd>כל מה שב-<code>factory/</code>. נשלח ל-main בקומיטים ובכמה PR קטנים.</dd>
+<dt>hook</dt><dd>פקודה שרצה אוטומטית ברגע מסוים: אחרי עריכה, או כשהבונה מנסה לסיים.</dd>
+<dt>סקירת מערכת</dt><dd>הארכיטקט קורא את כל הקוד, כל 3 כרטיסים ממוזגים.</dd>
+<dt>טוקנים</dt><dd>יחידת המדידה של העבודה של המודל. עליהם משלמים.</dd>
+</dl>
+<p style="margin-top:20px;color:var(--mute);font-size:15px">המקורות: הקבצים של הפלאגין ב-dev-factory, ‏main בקומיט a344359; ו-meeting-bot, ‏main אחרי PR ‏#44. המספרים של F-2 נמדדו מרשומות הריצה ומקבצי הסוכנים.</p>
+</div>
+</section>
+
+</body>
+</html>
