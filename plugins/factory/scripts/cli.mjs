@@ -23,6 +23,7 @@
 //   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
+//   check <worktree>                setup, then the fast check with {tests} filled in (JSON)
 //   tokens <id>                     tokens used by each logged agent and the helpers it started, per step (JSON)
 //   lines <id> <worktree>           lines added and removed by each step (build, code review) and round (JSON)
 //   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
@@ -491,8 +492,8 @@ function runSetup(worktree, cfg) {
 // name a code file it changed (its name without the extension, as a word:
 // an import of bom_build, or a path like ./slots.mjs). Naming more is safe;
 // the full suite before the merge catches what this misses.
-function touchedTests(worktree, cfg) {
-  const { changes } = builderChanges(root(), worktree);
+function touchedTests(mainRoot, worktree, cfg) {
+  const { changes } = builderChanges(mainRoot, worktree);
   const isTestFile = (p) => matches(p, cfg.testPaths) && /(^test_.*|[._]test|\.spec)\.[A-Za-z0-9]+$/.test(p.split("/").pop());
   const changed = [...changes.keys()].filter((p) => !matches(p, cfg.ignore) && existsSync(join(worktree, p)));
   const stems = [...new Set(changed.filter((p) => !matches(p, cfg.testPaths)).map((p) => p.split("/").pop().replace(/\.[^.]*$/, "")))]
@@ -505,11 +506,12 @@ function touchedTests(worktree, cfg) {
 const quote = (p) => `'${p.replace(/'/g, "'\\''")}'`;
 
 // The fast check: commands.check, with {tests} replaced by the test files the
-// change touches. It runs at the builder, the gate and the graders.
-function runCheck(cwd, cfg) {
+// change touches. It runs at the builder, the gate and the graders. mainRoot
+// is the line's checkout: the change is measured from where the worktree left it.
+function runCheck(cwd, cfg, mainRoot = root()) {
   let command = cfg.commands.check;
   if (command.includes("{tests}")) {
-    const tests = touchedTests(cwd, cfg);
+    const tests = touchedTests(mainRoot, cwd, cfg);
     if (!tests.length) return { ok: true, detail: "no test file touches this change: the full suite runs before the merge" };
     command = command.replace("{tests}", tests.map(quote).join(" "));
   }
@@ -801,10 +803,22 @@ function gateChecks(mainRoot, worktree, id, withCheck) {
   if (withCheck) {
     const setup = runSetup(worktree, cfg);
     addCheck("setup", setup.ok, setup.detail);
-    const r = setup.ok ? runCheck(worktree, cfg) : { ok: false, detail: "not run: the setup failed" };
+    const r = setup.ok ? runCheck(worktree, cfg, mainRoot) : { ok: false, detail: "not run: the setup failed" };
     addCheck("check", r.ok, r.detail);
   }
   return { pass: checks.every((c) => c.pass), base, checks };
+}
+
+// The fast check for an agent: setup once, then commands.check with {tests}
+// filled in, as the gate runs it.
+function check(worktree) {
+  if (!worktree) fail("usage: factory check <worktree>");
+  const wt = resolve(worktree);
+  const cfg = config();
+  const setup = runSetup(wt, cfg);
+  const r = setup.ok ? runCheck(wt, cfg, root()) : setup;
+  console.log(JSON.stringify({ ok: r.ok, detail: r.detail }, null, 2));
+  process.exit(r.ok ? 0 : 1);
 }
 
 function gate(id, worktree, argv) {
@@ -1275,6 +1289,9 @@ switch (command) {
     break;
   case "gate":
     gate(rest[0], rest[1], rest.slice(2));
+    break;
+  case "check":
+    check(rest[0]);
     break;
   case "tokens":
     tokens(rest[0]);

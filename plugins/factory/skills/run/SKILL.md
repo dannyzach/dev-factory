@@ -132,7 +132,8 @@ a bug in a file not in `files:`, is pre-existing: list it, do not fix it.
 Also find code in this diff that repeats a helper in <path>/docs/modules.md
 or another part of the diff, and mark it "duplicate".
 Fix only important and duplicate findings. After the fixes, run
-<commands.check> in <path>. If it passes, commit there
+cd <absolute path of this repo> && node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" check <path>
+(it fills in the test files). If it passes, commit there
 with the message "<id>: code-review fixes". If it fails, undo your changes
 (git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
 Reply with one JSON block:

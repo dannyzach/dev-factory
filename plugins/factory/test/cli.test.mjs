@@ -648,3 +648,29 @@ test("spec-check counts a spec with no criteria section as 0 criteria", () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /0 acceptance criteria/);
 });
+
+test("builder stop hook finds the touched tests when it runs inside the worktree", () => {
+  const sb = sandbox({ commands: { check: "mkdir -p .factory && echo {tests} > .factory/ran" } });
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const input = JSON.stringify({ last_assistant_message: `TICKET: ${id}\nWORKTREE: ${worktree}\nBRANCH: wt-${id}`, cwd: worktree });
+  const r = cli(sb, ["hook", "builder-stop"], { input, cwd: worktree, env: { CLAUDE_PROJECT_DIR: sb.work } });
+  assert.equal(r.out.trim(), "");
+  assert.equal(readFileSync(join(worktree, ".factory", "ran"), "utf8"), "tests/test_app.txt\n");
+});
+
+test("check runs setup and the fast check with {tests} filled in, for agents", () => {
+  const sb = sandbox({ commands: { setup: "touch set-up", check: "mkdir -p .factory && echo {tests} > .factory/ran && test -f set-up" } });
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  const ok = cli(sb, ["check", worktree]);
+  assert.equal(ok.code, 0, ok.out);
+  assert.equal(ok.json.ok, true);
+  assert.equal(readFileSync(join(worktree, ".factory", "ran"), "utf8"), "tests/test_app.txt\n");
+  const bad = sandbox({ commands: { check: "echo broken {tests}; exit 1" } });
+  const id2 = ticketWithSpec(bad, "Add a line", SPEC);
+  const b = build(bad, id2, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "t\n" });
+  const fail = cli(bad, ["check", b.worktree]);
+  assert.equal(fail.code, 1, fail.out);
+  assert.match(fail.json.detail, /broken tests\/test_app.txt/);
+});
