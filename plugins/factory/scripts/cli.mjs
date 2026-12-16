@@ -783,7 +783,12 @@ function gateChecks(mainRoot, worktree, id, withCheck) {
   addCheck("protected", spec.touches_protected || !hit.length, !hit.length ? "no protected file changed" : `${spec.touches_protected ? "allowed by the spec" : "protected files changed"}: ${hit.join(", ")}`);
 
   const net = code.filter((p) => !p.endsWith(".md")).reduce((sum, p) => sum + changes.get(p) [0] - changes.get(p) [1], 0);
-  addCheck("line_budget", spec.line_budget !== undefined && net <= spec.line_budget, spec.line_budget === undefined ? "line_budget is missing in the spec" : `net code lines ${net >= 0 ? "+" : ""}${net}, budget ${spec.line_budget}`);
+  // A few lines over the budget are noted, not failed: a whole new round for
+  // one line costs more than the line.
+  const over = spec.line_budget === undefined ? 0 : net - spec.line_budget;
+  const allowed = spec.line_budget === undefined ? 0 : Math.ceil(Math.max(spec.line_budget, 0) * 0.05);
+  addCheck("line_budget", spec.line_budget !== undefined && over <= allowed, spec.line_budget === undefined ? "line_budget is missing in the spec"
+    : `net code lines ${net >= 0 ? "+" : ""}${net}, budget ${spec.line_budget}${over > 0 && over <= allowed ? ` (${over} over the budget, within 5%)` : ""}`);
 
   const testLines = all.filter(isTest).reduce((sum, p) => sum + changes.get(p) [0], 0);
   addCheck("tests_added", testLines > 0 || spec.no_test_needed, `${testLines} test lines added`);
@@ -939,8 +944,10 @@ function escalationCheck(id, branch) {
   const spec = readSpec(root(), id);
   const base = git(["merge-base", "HEAD", branch]).out.trim();
   const files = git(["diff", "--name-status", "--no-renames", base, branch]).out.split("\n").filter(Boolean);
-  const lines = git(["diff", "--numstat", base, branch]).out.split("\n").filter(Boolean)
-    .reduce((sum, row) => sum + (Number(row.split("\t")[0]) || 0) + (Number(row.split("\t")[1]) || 0), 0);
+  // Tests do not count: a well-tested change is not a riskier change.
+  const lines = git(["diff", "--numstat", "--no-renames", base, branch]).out.split("\n").filter(Boolean)
+    .map((row) => row.split("\t")).filter(([, , path]) => !matches(path, cfg.testPaths))
+    .reduce((sum, [a, d]) => sum + (Number(a) || 0) + (Number(d) || 0), 0);
   const reasons = [];
   if (!cfg.merge.auto) reasons.push("this project merges only with the owner's approval (merge.auto is false)");
   for (const row of files) {
@@ -957,7 +964,7 @@ function escalationCheck(id, branch) {
       }
     }
   }
-  if (lines > cfg.maxDiffLines) reasons.push(`diff is ${lines} lines (limit ${cfg.maxDiffLines})`);
+  if (lines > cfg.maxDiffLines) reasons.push(`code diff is ${lines} lines (limit ${cfg.maxDiffLines}; tests are not counted)`);
   console.log(JSON.stringify({ id, branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons }, null, 2));
 }
 

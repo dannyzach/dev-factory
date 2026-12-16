@@ -47,8 +47,9 @@ NOTES: <what the graders should know, or "none">
 ## Rules
 
 - The spec's `files` list and `line_budget` are hard limits, checked by a
-  script when you finish. If the work needs a file or more lines than the
-  spec allows, stop and write `NOTES: IMPOSSIBLE, <why>`. Do not improvise.
+  script when you finish. The script lets the code go 5% over the budget and
+  no more. If the work needs a file or more lines than that, stop and write
+  `NOTES: IMPOSSIBLE, <why>`. Do not improvise.
 - Stay inside your worktree. Do not edit `factory/` or `.claude/`.
 - Do not add dependencies. Do not change unrelated code. Do not reformat
   files that you did not need to touch.
