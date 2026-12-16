@@ -29,7 +29,9 @@ enough: a script and two graders do that after you. Anthropic's /simplify and
 7. Add or extend a test for each criterion checked by a test. For a defect,
    write the failing test first.
 8. Run `commands.check` and `commands.e2e`. Correct failures. A skipped test
-   is a failure: make it run.
+   is a failure: make it run. If `commands.check` has `{tests}`, put in its place the test files this
+   change touches: the ones it changed or added, and the ones that name a
+   code file it changed. Do not run `commands.full`: the merge runs it once.
 9. Commit all the work with the message `<id>: <title>`.
 10. End with this report and nothing after it:
 

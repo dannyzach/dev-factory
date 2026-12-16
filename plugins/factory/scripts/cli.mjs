@@ -53,7 +53,7 @@ const DEFAULTS = {
   defaultBranch: "main",
   maxParallel: 3,
   maxRounds: 2,
-  commands: { setup: "true", check: "true", e2e: "true", screenshot: "true", preflight: "true" },
+  commands: { setup: "true", check: "true", full: "", e2e: "true", screenshot: "true", preflight: "true" },
   editChecks: {},
   testPaths: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
   protected: [],
@@ -486,10 +486,39 @@ function runSetup(worktree, cfg) {
   return { ok: true, detail: "set up" };
 }
 
+// The test files a change touches: those it changed or added, and those that
+// name a code file it changed (its name without the extension, as a word:
+// an import of bom_build, or a path like ./slots.mjs). Naming more is safe;
+// the full suite before the merge catches what this misses.
+function touchedTests(worktree, cfg) {
+  const { changes } = builderChanges(root(), worktree);
+  const isTestFile = (p) => matches(p, cfg.testPaths) && /(^test_.*|[._]test|\.spec)\.[A-Za-z0-9]+$/.test(p.split("/").pop());
+  const changed = [...changes.keys()].filter((p) => !matches(p, cfg.ignore) && existsSync(join(worktree, p)));
+  const stems = [...new Set(changed.filter((p) => !matches(p, cfg.testPaths)).map((p) => p.split("/").pop().replace(/\.[^.]*$/, "")))]
+    .filter((stem) => stem.length > 1)
+    .map((stem) => new RegExp(`(^|[^A-Za-z0-9_])${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Za-z0-9_]|$)`, "m"));
+  const all = new Set([...gitIn(worktree, ["ls-files"]).out.split("\n"), ...changed].filter((p) => p && isTestFile(p) && existsSync(join(worktree, p))));
+  return [...all].filter((p) => changed.includes(p) || stems.some((re) => re.test(readFileSync(join(worktree, p), "utf8")))).sort();
+}
+
+const quote = (p) => `'${p.replace(/'/g, "'\\''")}'`;
+
+// The fast check: commands.check, with {tests} replaced by the test files the
+// change touches. It runs at the builder, the gate and the graders.
 function runCheck(cwd, cfg) {
-  const r = shell(cfg.commands.check, cwd);
+  let command = cfg.commands.check;
+  if (command.includes("{tests}")) {
+    const tests = touchedTests(cwd, cfg);
+    if (!tests.length) return { ok: true, detail: "no test file touches this change: the full suite runs before the merge" };
+    command = command.replace("{tests}", tests.map(quote).join(" "));
+  }
+  return runCommand(command, cwd, cfg);
+}
+
+function runCommand(command, cwd, cfg) {
+  const r = shell(command, cwd);
   const tail = r.out.split("\n").slice(-15).join("\n");
-  if (!r.ok) return { ok: false, detail: `'${cfg.commands.check}' failed:\n${tail}` };
+  if (!r.ok) return { ok: false, detail: `'${command}' failed:\n${tail}` };
   let skipped = 0;
   for (const m of r.out.matchAll(new RegExp(cfg.skippedPattern, "gi"))) skipped += Number(m[1]) || 0;
   if (skipped > cfg.maxSkippedTests)
@@ -1017,7 +1046,16 @@ function merge(id, branch) {
     finishMerge(t, { result: "conflict", detail: `merge conflict with the latest ${cfg.defaultBranch}` }, branch, 3);
   }
   const sha = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
-  if (sha !== before) {
+  // commands.full, the whole suite, runs once here, right before the merge.
+  // Without it, the fast check runs again when the default branch moved.
+  if (cfg.commands.full) {
+    const setup = runSetup(worktree, cfg);
+    const full = setup.ok ? runCommand(cfg.commands.full, worktree, cfg) : setup;
+    if (!full.ok) {
+      cleanup();
+      finishMerge(t, { result: "checks-failed", detail: `the full suite, with the latest ${cfg.defaultBranch}: ${full.detail}` }, branch, 4);
+    }
+  } else if (sha !== before) {
     const check = runCheck(worktree, cfg);
     if (!check.ok) {
       cleanup();

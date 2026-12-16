@@ -17,7 +17,9 @@ builder's work, and the evidence folder (`<main checkout>/factory/evidence/<id>/
 
 1. Read `factory/specs/<id>.md`. Read the diff: `cd <worktree> && git diff <base> HEAD`.
 2. Read `factory/config.json`. Run `commands.check` and `commands.e2e` in the
-   worktree. Record pass or fail, and the number of skipped tests.
+   worktree. Record pass or fail, and the number of skipped tests. If `commands.check` has `{tests}`, put in its place the test files this
+   change touches: the ones it changed or added, and the ones that name a
+   code file it changed. Do not run `commands.full`: the merge runs it once.
 3. If `commands.screenshot` is not `true`, run it with `{out}` replaced by
    `<evidence folder>/after.png`, then open the image with the Read tool and look at it.
 4. Go through each acceptance criterion. It is met only if you have direct

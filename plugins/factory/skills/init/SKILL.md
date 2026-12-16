@@ -39,7 +39,10 @@ Read the package files (`package.json`, `pyproject.toml`, `requirements.txt`,
 
 - **setup**: installs dependencies in a fresh checkout. Each builder runs it in a new worktree.
 - **check**: lint or type check plus the tests, in one command. Aim for under
-  two minutes. If the full suite is slower, use a fast subset here and leave the full suite to CI.
+  two minutes. If the full suite is slower, write `{tests}` where the test
+  files go (for example `pytest -q {tests}`): the script puts there only the
+  test files the change touches. Then set **full** to the whole suite: it
+  runs once, right before each merge.
 - **e2e**: integration or browser tests, or `true`.
 - **screenshot**: renders the app to an image at `{out}`, or `true` if there is no UI.
 - **preflight**: a command that proves the outside services the tests need
