@@ -666,14 +666,27 @@ function add(argv) {
   });
   if (!values.title) fail("add needs --title");
   if (values.feature) featurePlan(values.feature);
+  const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
+  // A ticket that an agent files on its own must show the problem, and must
+  // not repeat an open ticket: the owner did not read it first.
+  if (values.source === "agent") {
+    const missing = ["Steps", "Actual", "Expected"].filter((k) => !new RegExp(`^${k}:[ \\t]*\\S`, "im").test(body));
+    if (missing.length)
+      fail(`an agent's ticket needs the evidence in --body, one line each: Steps: <what was done> / Actual: <what happened> / Expected: <what should happen>. Missing: ${missing.join(", ")}`);
+    const norm = (t) => t.trim().replace(/\s+/g, " ").toLowerCase();
+    const same = allTickets().find((t) => !TERMINAL.includes(t.status) && norm(t.title) === norm(values.title));
+    if (same) fail(`${same.id} is open with the same title: add to that ticket, do not file a second one`);
+  }
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
   const id = nextId("T", ids);
-  const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
+  // A test can show a defect. Whether a change is wanted only the owner can
+  // say, so an agent's change waits for the owner's yes.
+  const waits = values.source === "agent" && values.type !== "defect";
   mkdirSync(paths().tickets, { recursive: true });
-  writeTicket({
+  const ticket = {
     id,
     title: values.title.replace(/\n/g, " "),
-    status: "ready",
+    status: waits ? "needs-human" : "ready",
     type: values.type,
     priority: Number(values.priority),
     depends_on: values.depends.split(",").map((s) => s.trim()).filter(Boolean),
@@ -681,7 +694,9 @@ function add(argv) {
     feature: values.feature,
     body: `## Request\n\n${body.trim() || values.title}`,
     file: join(paths().tickets, `${id}.md`),
-  });
+  };
+  writeTicket(ticket);
+  if (waits) appendEvent(ticket, "needs-human", { from: "new", to: "needs-human", note: "filed by an agent and not a defect: build it only on the owner's yes" });
   console.log(id);
 }
 
