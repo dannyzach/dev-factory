@@ -666,9 +666,19 @@ function add(argv) {
   });
   if (!values.title) fail("add needs --title");
   if (values.feature) featurePlan(values.feature);
+  const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
+  // A ticket that an agent files on its own must show the problem, and must
+  // not repeat an open ticket: the owner did not read it first.
+  if (values.source === "agent") {
+    const missing = ["Steps", "Actual", "Expected"].filter((k) => !new RegExp(`^${k}:[ \\t]*\\S`, "im").test(body));
+    if (missing.length)
+      fail(`an agent's ticket needs the evidence in --body, one line each: Steps: <what was done> / Actual: <what happened> / Expected: <what should happen>. Missing: ${missing.join(", ")}`);
+    const norm = (t) => t.trim().replace(/\s+/g, " ").toLowerCase();
+    const same = allTickets().find((t) => !TERMINAL.includes(t.status) && norm(t.title) === norm(values.title));
+    if (same) fail(`${same.id} is open with the same title: add to that ticket, do not file a second one`);
+  }
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
   const id = nextId("T", ids);
-  const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
   mkdirSync(paths().tickets, { recursive: true });
   writeTicket({
     id,

@@ -674,3 +674,18 @@ test("check runs setup and the fast check with {tests} filled in, for agents", (
   assert.equal(fail.code, 1, fail.out);
   assert.match(fail.json.detail, /broken tests\/test_app.txt/);
 });
+
+test("an agent's ticket needs steps, actual and expected, and no open ticket with the same title", () => {
+  const sb = sandbox();
+  const bare = cli(sb, ["add", "--source", "agent", "--type", "defect", "--title", "Cards show the same document twice", "--body", "looks wrong"]);
+  assert.equal(bare.code, 1, bare.out);
+  assert.match(bare.out, /Steps:.*Actual:.*Expected:/s);
+  const body = "Steps: open project 12 in the dashboard\nActual: two links to plan_v3.pdf\nExpected: one link per file";
+  const ok = cli(sb, ["add", "--source", "agent", "--type", "defect", "--title", "Cards show the same document twice", "--body", body]);
+  assert.equal(ok.code, 0, ok.out);
+  assert.equal(ok.out.trim(), "T-001");
+  const again = cli(sb, ["add", "--source", "agent", "--type", "defect", "--title", "  cards show the SAME document twice ", "--body", body]);
+  assert.equal(again.code, 1, again.out);
+  assert.match(again.out, /T-001 is open with the same title/);
+  assert.equal(cli(sb, ["add", "--title", "Owner can file without evidence"]).code, 0);
+});

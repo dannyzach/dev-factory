@@ -1,8 +1,7 @@
 ---
-description: Files a new factory ticket.
+description: Files a new factory ticket. The owner types it, or an agent files a real problem it found, with evidence.
 argument-hint: "<title> [details]"
 allowed-tools: Bash(node *)
-disable-model-invocation: true
 ---
 
 # Add a ticket: $ARGUMENTS
@@ -25,3 +24,18 @@ see, and says what done looks like. If the request is vague ("improve
 search") or holds more than one change, say so and propose a sharper title or
 a split before you file it. A large feature is planned with
 `/factory:design F-n`, which files its tickets and its feature tests.
+
+## When an agent files the ticket
+
+The owner did not type this command, so the ticket must carry its own proof.
+
+- File only a problem that you saw happen, or that a test or a command shows:
+  a wrong result, a crash, a broken link, data that is lost or shown twice.
+  Not style, not "could be cleaner", not a guess about what might fail.
+- One problem per ticket. Use `--source agent`, and `--type defect` for a bug.
+- The body has these three lines, with real values from what you saw:
+  `Steps: <what was done>`, `Actual: <what happened>`,
+  `Expected: <what should happen>`. Add the file and line, or the command
+  and its output, when you have them. The script refuses a ticket without
+  the three lines, or with the title of an open ticket.
+- Tell the owner in one line which ticket you filed and why.
