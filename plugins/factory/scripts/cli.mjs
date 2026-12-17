@@ -679,11 +679,14 @@ function add(argv) {
   }
   const ids = allTickets().map((t) => Number(t.id.replace("T-", ""))).filter(Number.isFinite);
   const id = nextId("T", ids);
+  // A test can show a defect. Whether a change is wanted only the owner can
+  // say, so an agent's change waits for the owner's yes.
+  const waits = values.source === "agent" && values.type !== "defect";
   mkdirSync(paths().tickets, { recursive: true });
-  writeTicket({
+  const ticket = {
     id,
     title: values.title.replace(/\n/g, " "),
-    status: "ready",
+    status: waits ? "needs-human" : "ready",
     type: values.type,
     priority: Number(values.priority),
     depends_on: values.depends.split(",").map((s) => s.trim()).filter(Boolean),
@@ -691,7 +694,9 @@ function add(argv) {
     feature: values.feature,
     body: `## Request\n\n${body.trim() || values.title}`,
     file: join(paths().tickets, `${id}.md`),
-  });
+  };
+  writeTicket(ticket);
+  if (waits) appendEvent(ticket, "needs-human", { from: "new", to: "needs-human", note: "filed by an agent and not a defect: build it only on the owner's yes" });
   console.log(id);
 }
 

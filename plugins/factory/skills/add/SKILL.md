@@ -27,7 +27,9 @@ a split before you file it. A large feature is planned with
 
 ## When an agent files the ticket
 
-The owner did not type this command, so the ticket must carry its own proof.
+If the owner asked in the chat, in their own words, for this ticket, it is
+the owner's ticket: use `--source owner`, and the rules below do not apply.
+Otherwise the ticket must carry its own proof.
 
 - File only a problem that you saw happen, or that a test or a command shows:
   a wrong result, a crash, a broken link, data that is lost or shown twice.
@@ -38,4 +40,7 @@ The owner did not type this command, so the ticket must carry its own proof.
   `Expected: <what should happen>`. Add the file and line, or the command
   and its output, when you have them. The script refuses a ticket without
   the three lines, or with the title of an open ticket.
-- Tell the owner in one line which ticket you filed and why.
+- A defect goes to the queue. Any other ticket from an agent (a change, a
+  feature, a cleanup) waits as `needs-human`: only the owner says whether
+  it is wanted. The owner builds it with `/factory:approve <id> yes`.
+- Tell the owner in one line which ticket you filed, why, and whether it waits.
