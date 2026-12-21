@@ -21,8 +21,18 @@ The first word is the ticket id. The rest, if present, is the owner's answer
 to the ticket's question.
 
 1. Run `factory show <id>`. If the ticket is not `needs-human`, say so and stop.
-2. **With an answer:** run `factory answer <id> "<answer>"`, then
-   `factory commit-ledger "factory: <id> answered"` and `factory close`.
+2. **With an answer:** run `factory answer <id> "<answer>"`.
+   If this session worked out the ticket's design with the owner (decisions,
+   tests, real files), write the spec now, while you know it all, so that no
+   new agent reads the decision again: follow
+   `${CLAUDE_PLUGIN_ROOT}/agents/spec-writer.md`, and take each rule from
+   this chat and the ticket. Run `factory spec-check <id>`, then launch one
+   `factory:architect`: `Spec review for <id>.` Correct the spec once from
+   its findings if the owner's words settle them. Both pass:
+   `factory set <id> specced`, and `/factory:run` starts with the build.
+   A finding the owner's words do not settle: tell the owner in one plain
+   sentence, and leave the ticket `ready`.
+   Then `factory commit-ledger "factory: <id> answered"` and `factory close`.
    The ticket is in the queue again. Stop: when the answer came in a run,
    the run goes on by itself.
 3. **Without an answer:** find the branch of the last `build` event in the
