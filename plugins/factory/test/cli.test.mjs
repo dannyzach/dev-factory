@@ -704,3 +704,49 @@ test("an agent's ticket that is not a defect waits for the owner; a defect goes 
   assert.equal(cli(sb, ["answer", change, "yes, build it"]).code, 0);
   assert.equal(status(change), "ready");
 });
+
+test("spec-check --agent records the spec station and parks a spec that needs the owner", () => {
+  const sb = sandbox();
+  const id = cli(sb, ["add", "--title", "Needs a choice"]).out.trim();
+  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n\n## Needs human\nyes, keep the old page or drop it?\n`);
+  const r = cli(sb, ["spec-check", id, "--agent", "a123"]);
+  assert.equal(r.json.needsHuman, true, r.out);
+  const ticket = readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8");
+  assert.match(ticket, /status: needs-human/);
+  const events = JSON.parse(readFileSync(join(sb.work, `factory/runs/${id}.json`), "utf8")).events;
+  assert.deepEqual(events.find((e) => e.stage === "spec").agent, "a123");
+  assert.match(events.find((e) => e.stage === "needs-human").note, /keep the old page or drop it\?/);
+
+  const ok = ticketWithSpec(sb, "Plain", SPEC);
+  cli(sb, ["set", ok, "ready"]);
+  assert.equal(cli(sb, ["spec-check", ok, "--agent", "a456"]).code, 0);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${ok}.md`), "utf8"), /status: ready/);
+});
+
+test("escalation-check --park records the escalation and parks the ticket; without it nothing changes", () => {
+  const sb = sandbox({ alwaysEscalate: [".github/"] });
+  const id = ticketWithSpec(sb, "Touches CI", SPEC);
+  const { branch } = build(sb, id, { ".github/workflows/ci.yml": "a\n", "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  cli(sb, ["escalation-check", id, branch]);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8"), /status: specced/);
+  const r = cli(sb, ["escalation-check", id, branch, "--park"]);
+  assert.equal(r.json.mustEscalate, true, r.out);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8"), /status: needs-human/);
+  const events = JSON.parse(readFileSync(join(sb.work, `factory/runs/${id}.json`), "utf8")).events;
+  assert.equal(events.find((e) => e.stage === "approve").decision, "ESCALATE");
+});
+
+test("merge records each line of the spec's Choices as a decision", () => {
+  const sb = sandbox();
+  const id = ticketWithSpec(sb, "With choices", SPEC);
+  const spec = join(sb.work, `factory/specs/${id}.md`);
+  writeFileSync(spec, `${readFileSync(spec, "utf8")}\n## Choices\n- Dates show as dd/mm/yyyy.\n- An empty list shows a dash.\n`);
+  cli(sb, ["commit-ledger", "choices"]);
+  const { branch } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  cli(sb, ["set", id, "approved"]);
+  assert.equal(cli(sb, ["merge", id, branch]).code, 0);
+  const decisions = readFileSync(join(sb.work, "factory/decisions.md"), "utf8");
+  assert.match(decisions, new RegExp(`${id}: Dates show as dd/mm/yyyy\\. \\(made in the spec, passed by the graders\\)`));
+  assert.match(decisions, /An empty list shows a dash/);
+  assert.equal(git(sb.work, "status", "--porcelain"), "");
+});

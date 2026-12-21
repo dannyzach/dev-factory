@@ -27,7 +27,7 @@ ticket -> spec -> architect -> build -> gate -> /code-review --fix -> gate -> 2 
 | Architect | `architect` agent, read-only | Is this the right design for the whole system? PASS or BLOCK. Also reviews the whole system every few merges |
 | Build | `builder` agent, in its own git worktree | Builds one ticket. Many builders run at the same time |
 | Gate | the `factory` script | Scope (only the files in the spec), protected files, line budget (5% over is allowed), tests added, checks pass, no skipped tests |
-| Code review | Anthropic's `/code-review --fix`, in the ticket's worktree | Finds bugs in the change and code that repeats an existing helper, and fixes them, inside the spec's file list. If the checks then fail, it undoes its fixes and the ticket goes back to a builder. Then the gate runs again |
+| Code review | `reviewer` agent runs Anthropic's `/code-review --fix`, in the ticket's worktree | Finds bugs in the change and code that repeats an existing helper, and fixes them, inside the spec's file list. If the checks then fail, it undoes its fixes and the ticket goes back to a builder. Then the gate runs again |
 | Review | two graders in parallel, read-only | `evaluator`: does it meet the spec? `robustness`: how does it fail in real use? They also check the code-review fixes |
 | Approve | `approver` agent + rules in the script | Merge alone, or send to the owner |
 | Merge queue | the `factory` script | One at a time: bring in the default branch, run checks again, push, pull request, CI, merge |

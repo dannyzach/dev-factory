@@ -20,14 +20,15 @@
 //   decide <text>                   record a numbered decision in factory/decisions.md
 //   answer <id> <text>              the owner's answer to a stopped ticket; it becomes ready again
 //   review-due | review-done        is the architect's system review due; record that it ran
-//   spec-check <id>                 is the spec complete enough to build? Do its requirement ids exist? (JSON)
+//   spec-check <id> [--agent <a>]   is the spec complete enough to build? Do its requirement ids exist? (JSON)
+//                                   with --agent: also record the spec station, and park a spec that needs the owner
 //   overlap <id> <id> ...           which specced tickets can build at the same time (JSON)
 //   gate <id> <worktree>            scope, protected files, line budget, tests, checks (JSON)
 //   check <worktree>                setup, then the fast check with {tests} filled in (JSON)
 //   tokens <id>                     tokens used by each logged agent and the helpers it started, per step (JSON)
 //   lines <id> <worktree>           lines added and removed by each step (build, code review) and round (JSON)
-//   escalation-check <id> <branch>  hard rules the approver must respect (JSON)
-//   merge <id> <branch>             the merge queue: push, pull request, CI, merge
+//   escalation-check <id> <branch> [--park]  hard rules the approver must respect (JSON); --park sends a hit to the owner
+//   merge <id> <branch>             the merge queue: push, pull request, CI, merge; records the spec's Choices as decisions
 //   close                           send the ledger (factory/) to the default branch
 //   commit-ledger [message]         commit changes under factory/
 //   report [--json]                 yield, rework and escalation numbers
@@ -251,7 +252,9 @@ function readSpec(mainRoot, id) {
   };
 }
 
-function specCheck(id) {
+// With an agent id it also records the spec station, and parks a spec that
+// needs the owner, so the supervisor does it all in one step.
+function specCheck(id, agent) {
   const spec = readSpec(root(), id);
   const problems = [];
   if (!spec) {
@@ -272,6 +275,14 @@ function specCheck(id) {
     problems.push(...requirementProblems(spec.requirements));
   }
   const needsHuman = /## Needs human\n+\s*yes/i.test(spec?.text ?? "");
+  if (agent) {
+    const t = getTicket(id);
+    appendEvent(t, "spec", { agent });
+    if (needsHuman) {
+      const question = section(spec.text, "Needs human").trim().replace(/^yes[,:.\s]*/i, "");
+      park(t, question || "the spec needs the owner");
+    }
+  }
   console.log(JSON.stringify({ id, ok: problems.length === 0, needsHuman, architect: architectLevel(id, spec), problems }, null, 2));
   process.exit(problems.length ? 1 : 0);
 }
@@ -640,6 +651,14 @@ function show(id) {
   if (existsSync(runPath(id))) console.log(`\n----- run -----\n${readFileSync(runPath(id), "utf8")}`);
 }
 
+// Sends a ticket to the owner, without printing: the caller prints its JSON.
+function park(t, note) {
+  const from = t.status;
+  t.status = "needs-human";
+  writeTicket(t);
+  appendEvent(t, "needs-human", { from, to: "needs-human", note });
+}
+
 function setStatus(id, status, note) {
   if (!STATUSES.includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
   const t = getTicket(id);
@@ -972,8 +991,9 @@ function tokens(id) {
   console.log(JSON.stringify({ id, steps, total, missing }, null, 2));
 }
 
-function escalationCheck(id, branch) {
-  if (!id || !branch) fail("usage: factory escalation-check <id> <branch>");
+// With --park, a change that must go to the owner is recorded and parked here.
+function escalationCheck(id, branch, parkIt) {
+  if (!id || !branch) fail("usage: factory escalation-check <id> <branch> [--park]");
   const cfg = config();
   const spec = readSpec(root(), id);
   const base = git(["merge-base", "HEAD", branch]).out.trim();
@@ -999,6 +1019,11 @@ function escalationCheck(id, branch) {
     }
   }
   if (lines > cfg.maxDiffLines) reasons.push(`code diff is ${lines} lines (limit ${cfg.maxDiffLines}; tests are not counted)`);
+  if (parkIt && reasons.length) {
+    const t = getTicket(id);
+    appendEvent(t, "approve", { decision: "ESCALATE", reason: reasons.join("; ") });
+    park(t, reasons.join("; "));
+  }
   console.log(JSON.stringify({ id, branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons }, null, 2));
 }
 
@@ -1116,6 +1141,10 @@ function merge(id, branch) {
   const sync = syncLine();
   t.status = "merged";
   writeTicket(t);
+  // The rules the spec set by itself become decisions, for the owner to see.
+  const choices = section(readSpec(root(), id)?.text ?? "", "Choices") ?? "";
+  for (const line of choices.split("\n").map((l) => l.replace(/^\s*[-*]\s*/, "").trim()))
+    if (line && !/^none\.?$/i.test(line)) decide(`${id}: ${line} (made in the spec, passed by the graders)`);
   finishMerge(t, { ...outcome, detail: sync.ok ? outcome.detail : `${outcome.detail}; but the line's checkout could not bring in the merge: ${sync.detail}` }, branch, 0);
 }
 
@@ -1297,7 +1326,7 @@ switch (command) {
     reviewDone();
     break;
   case "spec-check":
-    specCheck(rest[0]);
+    specCheck(rest[0], rest[1] === "--agent" ? rest[2] : undefined);
     break;
   case "overlap":
     overlap(rest);
@@ -1315,7 +1344,7 @@ switch (command) {
     lines(rest[0], rest[1]);
     break;
   case "escalation-check":
-    escalationCheck(rest[0], rest[1]);
+    escalationCheck(rest[0], rest[1], rest.includes("--park"));
     break;
   case "merge":
     merge(rest[0], rest[1]);

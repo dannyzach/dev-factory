@@ -12,6 +12,10 @@ In this text, `factory <command>` means: run
 `node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" <command>`
 from the repository root. Type the full line each time.
 
+Each of your steps reads the whole run again, so fewer steps cost fewer
+tokens. Put the `factory` commands of one step in one Bash call, joined with
+`&&`, when no output between them decides what comes next.
+
 You are the line supervisor. You never write product code and you never
 judge code yourself. You move tickets between stations, give each station
 what it needs, record what happened, and park a ticket when a rule says so.
@@ -28,8 +32,8 @@ ready -> spec -> architect -> build -> gate -> /code-review --fix -> gate -> 2 g
 The deterministic steps go through the `factory` command (above). The stations are
 this plugin's subagents: `factory:spec-writer`, `factory:architect`,
 `factory:builder`, `factory:evaluator`, `factory:robustness`,
-`factory:approver`. One station uses Anthropic's own skill `/code-review`,
-run by a `general-purpose` agent.
+`factory:approver`, and `factory:reviewer`, which runs Anthropic's own skill
+`/code-review`.
 
 Each `factory log` of a station's result includes `"agent":"<agentId>"`, the
 id the Agent tool returned for that station's agent. `factory tokens` uses it
@@ -61,8 +65,8 @@ Tickets that come back as `specced` already have a spec: they skip step 3.
 ### 3. Spec station (parallel)
 For each `ready` ticket, launch one `factory:spec-writer` in the same message.
 Prompt: `Write the spec for <id>.` Then, for each ticket:
-1. Record `factory log <id> spec '{"agent":"<agentId>"}'` and run `factory spec-check <id>`.
-   - `needsHuman` is true: `factory set <id> needs-human "<the question from the spec>"`. Drop the ticket.
+1. Run `factory spec-check <id> --agent <agentId>`. It records the spec station.
+   - `needsHuman` is true: it parked the ticket with the spec's question. Drop the ticket.
    - `ok` is false: send the problems to a new spec-writer one time. If it
      still fails: `factory set <id> needs-human "spec incomplete: <problems>"`.
 2. Architect review, as `spec-check` says in `architect`: `full`, `choices`
@@ -115,7 +119,7 @@ Then run the gate yourself: `factory gate <id> <worktree>`. It runs
   With no builds left: `factory set <id> needs-human "failed the gate <maxRounds> times: <checks>"`.
 
 ### 6. Code-review station (parallel)
-For each ticket, launch one `general-purpose` agent, all in a single message.
+For each ticket, launch one `factory:reviewer`, all in a single message.
 Prompt:
 
 ```
@@ -168,13 +172,12 @@ Record each: `factory log <id> grade '{"round":<r>,"grader":"spec|robustness","v
   `factory set <id> needs-human "failed grading <maxRounds> times: <which grader, what>"`.
 
 ### 8. Approval gate
-For each ticket that passed, first run `factory lines <id> <worktree>`: the
-lines each step added and removed, in the run record. Run it also before
-each `needs-human` that comes after a build. It must run before the merge.
-Then run `factory escalation-check <id> <branch>`.
+`factory lines <id> <worktree>` records the lines each step added and
+removed. Run it before the merge, and before each `needs-human` that comes
+after a build. For each ticket that passed, run in one call:
+`factory lines <id> <worktree> && factory escalation-check <id> <branch> --park`.
 - `mustEscalate` is true: these rules are not yours or an agent's to override.
-  `factory log <id> approve '{"decision":"ESCALATE","reason":"<the reasons>"}'`, then
-  `factory set <id> needs-human "<the reasons, in plain words>"`.
+  The command recorded the escalation and parked the ticket.
 - Otherwise launch a `factory:approver` with the ticket id and the branch.
   Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>","agent":"<agentId>"}'`
   - ESCALATE: `factory set <id> needs-human "<reason>"`.
@@ -182,8 +185,7 @@ Then run `factory escalation-check <id> <branch>`.
 
 ### 9. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.
-After each merge, record each line of the spec's `## Choices` section with
-`factory decide "<id>: <choice> (made in the spec, passed by the graders)"`.
+The merge records each line of the spec's `## Choices` section as a decision.
 They go in the report as information, not as a question.
 It brings the latest default branch into the ticket branch, runs the full
 suite once (`commands.full`; without it, the fast check if something came
