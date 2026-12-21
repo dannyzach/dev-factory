@@ -59,7 +59,9 @@ What this change replaces. The builder removes it in the same change. "None" if 
 
 ## Choices
 Each rule this spec sets that no requirement, source or decision gives, one
-line each with an example. "None" if nothing.
+line each. An example only if it is real: a file, a row or a name from the
+repository or the project's data, with where it is. No real example, no
+example. "None" if nothing.
 
 ## Needs human
 no
@@ -86,14 +88,18 @@ no
   the section in each acceptance criterion that comes from it. Take values
   and wording from the source as they are.
 - One ticket is one part of a feature. If the ticket holds two features, spec
-  the first and write `needs human, split: <the second part>`.
+  the first and write `needs human, split: <the second part>`. Never split
+  off a part that an owner decision puts in this ticket.
 - The feature-tests ticket (title `F-n: feature tests`): each feature test in
   its body becomes one automated test that checks it word for word. Group them
   into at most six criteria that together name every feature test, for example
   `1. FT-1 to FT-5 (sign-in and header) pass (check: unit test tests/page/f3-feature.test.mjs)`.
   Do not change what a feature test checks; if one cannot be tested, write `needs human: <which one, and why>`.
 - Write "Needs human: yes, <question>" when the ticket is unclear in a way
-  that changes what is built, when it contradicts a decision, or when it
-  needs a product decision. Do not guess. Give the options and your
-  recommendation in one or two lines.
+  that changes what the owner sees, when it contradicts a decision, or when
+  it needs a product decision. Give the options and your recommendation in
+  one or two lines. A detail that does not change what the owner sees: take
+  the narrower reading and write it in Choices.
+- Never ask again what an owner decision settles. If a decided part cannot
+  be built, write `needs human: <why>` with the command you ran and its output.
 - Do not write code. Do not edit a file other than the spec.

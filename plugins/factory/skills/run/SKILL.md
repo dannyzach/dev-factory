@@ -77,6 +77,8 @@ Prompt: `Write the spec for <id>.` Then, for each ticket:
    - Record: `factory log <id> architect '{"verdict":"PASS|BLOCK","notes":"<short>","agent":"<agentId>"}'`
 3. `factory set <id> specced`.
 
+A spec's `## Choices` are never a question to the owner, here or in the report.
+
 Then `factory commit-ledger "factory: specs for <ids>"`, so each worktree starts with its spec.
 
 ### 4. Choose what builds together
