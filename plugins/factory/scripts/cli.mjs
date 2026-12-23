@@ -155,6 +155,14 @@ function matches(path, globs) {
   return globs.some((g) => globToRegex(g).test(path));
 }
 
+// A document that people read: a flowDocs file, or a .md file at the top
+// level, under docs/ or among the tests. Not one that the project protects,
+// and not a text that steers agents (CLAUDE.md, a skill): that is behaviour.
+function isDocument(path, cfg) {
+  if (matches(path, [...cfg.protected, ...cfg.alwaysEscalate, cfg.systemSpec]) || /(^|\/)(CLAUDE|AGENTS)\.md$/.test(path)) return false;
+  return matches(path, cfg.flowDocs) || (path.endsWith(".md") && matches(path, ["*.md", "docs/", ...cfg.testPaths]));
+}
+
 // ---------- tickets ----------
 
 function paths() {
@@ -322,7 +330,8 @@ function requirementProblems(ids) {
 }
 
 // Tickets can build at the same time when no file is on two 'files' lists and
-// at most one of them changes protected (shared) files.
+// at most one of them changes protected (shared) files. A document can be on
+// two lists: `merge` has a short way for a conflict that is only in documents.
 function overlap(ids) {
   const parallel = [];
   const deferred = [];
@@ -335,7 +344,7 @@ function overlap(ids) {
     }
     let reason = "";
     for (const other of taken) {
-      const shared = spec.files.filter((f) => matches(f, other.spec.files) || other.spec.files.some((o) => matches(o, [f])));
+      const shared = spec.files.filter((f) => !isDocument(f, config())).filter((f) => matches(f, other.spec.files) || other.spec.files.some((o) => matches(o, [f])));
       if (shared.length) reason = `shares ${shared.join(", ")} with ${other.id}`;
       else if (spec.touches_protected && other.spec.touches_protected) reason = `${other.id} also changes protected files`;
       if (reason) break;
@@ -1076,14 +1085,45 @@ function pullRequestAndMerge(remoteBranch, sha, title, body) {
 }
 
 function finishMerge(t, outcome, branch, exitCode) {
-  appendEvent(t, "merge", { result: outcome.result, branch, detail: outcome.detail, ...(outcome.pr ? { pr: outcome.pr } : {}) });
+  appendEvent(t, "merge", { result: outcome.result, branch, detail: outcome.detail, ...(outcome.pr ? { pr: outcome.pr } : {}), ...(outcome.files ? { files: outcome.files, tree: outcome.tree, head: outcome.head } : {}) });
   commitLedger(`factory: ${t.id} ${outcome.result}`);
   console.log(JSON.stringify({ id: t.id, ...outcome }));
   process.exit(exitCode);
 }
 
+// The files of a merge that stopped, when each one is a document that both
+// sides changed. Otherwise an empty list: that conflict needs a new build.
+function documentConflicts(worktree, cfg) {
+  const stages = new Map();
+  for (const row of gitIn(worktree, ["ls-files", "-u", "-z"]).out.split("\0").filter(Boolean)) {
+    const [info, path] = row.split("\t");
+    stages.set(path, (stages.get(path) ?? "") + info.split(" ")[2]);
+  }
+  const files = [...stages.keys()];
+  return files.every((f) => isDocument(f, cfg) && /23$/.test(stages.get(f))) ? files : [];
+}
+
+// The second `factory merge` after a conflict only in documents. The agent
+// joined the texts; this commits them, after it checks that nothing but those
+// texts differs from the merge that git made. True when it is good.
+function commitJoinedDocuments(worktree, last) {
+  const merging = gitIn(worktree, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], true).ok;
+  if (merging) gitIn(worktree, ["add", "-u"]);
+  const tree = merging ? gitIn(worktree, ["write-tree"]).out.trim() : "HEAD";
+  const changed = gitIn(worktree, ["diff", "--name-only", "--no-renames", "-z", last.tree, tree]).out.split("\0").filter(Boolean);
+  const marked = last.files.some((f) => !existsSync(join(worktree, f)) || /^(<{7}|>{7}) /m.test(readFileSync(join(worktree, f), "utf8")));
+  if (marked || changed.some((f) => !last.files.includes(f))) {
+    gitIn(worktree, ["reset", "--quiet", "--hard", last.head]);
+    return false;
+  }
+  if (merging) gitIn(worktree, ["commit", "--quiet", "--no-edit"]);
+  return true;
+}
+
 // Exit codes: 0 merged, 3 conflict with the default branch, 4 checks failed,
-// 5 blocked (push, pull request or CI could not run; a person must look).
+// 5 blocked (push, pull request or CI could not run; a person must look),
+// 6 conflict only in documents: the merge waits in `worktree` for its `files`
+// to be joined, then the same command goes on.
 function merge(id, branch) {
   if (!id || !branch) fail("usage: factory merge <id> <branch>");
   const cfg = config();
@@ -1093,12 +1133,12 @@ function merge(id, branch) {
   const dirty = dirtyOutsideFactory();
   if (dirty.length) fail(`the line's checkout has uncommitted changes: ${dirty.join(", ")}`);
 
+  const own = join(root(), ".claude", "worktrees", `merge-${id}`);
   let worktree = worktreeOf(branch);
-  let temporary = false;
+  const temporary = !worktree || resolve(worktree) === resolve(own);
   if (!worktree) {
-    worktree = join(root(), ".claude", "worktrees", `merge-${id}`);
+    worktree = own;
     gitIn(root(), ["worktree", "add", "--force", worktree, branch]);
-    temporary = true;
   }
   const cleanup = () => temporary && gitIn(root(), ["worktree", "remove", "--force", worktree], true);
 
@@ -1106,7 +1146,20 @@ function merge(id, branch) {
   // CI) run on the same code that the merge will produce.
   const ref = fetchDefault();
   const before = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
+  const last = readRun(t).events.filter((e) => e.stage === "merge").pop();
+  if (last?.result === "docs-conflict" && last.branch === branch && !commitJoinedDocuments(worktree, last)) {
+    cleanup();
+    finishMerge(t, { result: "conflict", detail: `the joined documents still hold conflict marks, or more than ${last.files.join(", ")} was changed` }, branch, 3);
+  }
   if (!gitIn(worktree, ["merge", "--no-edit", ref], true).ok) {
+    const files = documentConflicts(worktree, cfg);
+    if (files.length) {
+      // The tree with the conflict marks in it: what the joined one is compared with.
+      gitIn(worktree, ["add", "--", ...files]);
+      const tree = gitIn(worktree, ["write-tree"]).out.trim();
+      const head = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
+      finishMerge(t, { result: "docs-conflict", detail: `conflict with the latest ${cfg.defaultBranch} only in documents`, files, worktree, tree, head }, branch, 6);
+    }
     gitIn(worktree, ["merge", "--abort"], true);
     cleanup();
     finishMerge(t, { result: "conflict", detail: `merge conflict with the latest ${cfg.defaultBranch}` }, branch, 3);
@@ -1121,7 +1174,7 @@ function merge(id, branch) {
       cleanup();
       finishMerge(t, { result: "checks-failed", detail: `the full suite, with the latest ${cfg.defaultBranch}: ${full.detail}` }, branch, 4);
     }
-  } else if (sha !== before) {
+  } else if (sha !== before || last?.result === "docs-conflict") {
     const check = runCheck(worktree, cfg);
     if (!check.ok) {
       cleanup();
