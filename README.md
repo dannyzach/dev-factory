@@ -105,7 +105,7 @@ factory/kaizen.md       the improvement backlog
 | `protected` | Shared files. A ticket changes one only if its spec says so, and two such tickets do not build together |
 | `escalateProtected` | `true`: a change to a protected file always goes to you |
 | `alwaysEscalate` | Paths that always go to you |
-| `flowDocs` | Documents a builder may update outside its spec's file list |
+| `flowDocs` | Documents a builder may update outside its spec's file list. These, and `.md` files at the top level, in `docs/` or among the tests, can be shared by tickets that build at the same time. A merge conflict only in such documents is joined and checked, with no new build. Not for `CLAUDE.md`, `AGENTS.md`, the system specification, or a file in `protected` or `alwaysEscalate` |
 | `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. With your own specification, it lists the copies in `docs/spec/` and the features. A change to it always goes to you |
 | `maxDiffLines` | Changes with more code lines go to you; test files do not count (400) |
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |

@@ -750,3 +750,87 @@ test("merge records each line of the spec's Choices as a decision", () => {
   assert.match(decisions, /An empty list shows a dash/);
   assert.equal(git(sb.work, "status", "--porcelain"), "");
 });
+
+test("overlap: tickets that share only documents build together; protected documents and skill texts still defer", () => {
+  const sb = sandbox({ flowDocs: ["guide/book.md"], alwaysEscalate: ["SETUP.md"], systemSpec: "docs/system-spec.md" });
+  const make = (title, files) => ticketWithSpec(sb, title, `files:\n${files.map((f) => `  - ${f}`).join("\n")}\nline_budget: 5`);
+  const shared = ["README.md", "docs/modules.md", "guide/book.md", "tests/TEST_PLAN.md"];
+  const a = make("A", ["src/a.txt", ...shared, "SETUP.md"]);
+  const b = make("B", ["src/b.txt", ...shared, "skills/x/SKILL.md", "docs/system-spec.md", "CLAUDE.md"]);
+  assert.deepEqual(cli(sb, ["overlap", a, b]).json.parallel, [a, b]);
+  for (const file of ["SETUP.md", "skills/x/SKILL.md", "docs/system-spec.md", "CLAUDE.md"]) {
+    const c = make(`C ${file}`, ["src/c.txt", file]);
+    const other = file === "SETUP.md" ? a : b;
+    assert.deepEqual(cli(sb, ["overlap", other, c]).json.deferred.map((x) => x.id), [c], file);
+  }
+});
+
+// A ticket whose only conflict with the default branch is in README.md. The
+// default branch also changed code (src/theirs.txt), which merges by itself.
+function docsConflict(config) {
+  const sb = sandbox(config);
+  const built = approvedBuild(sb, { "README.md": "mine\n", "src/app.txt": "one\ntwo\nthree\nfour\n" });
+  moveMain(sb, { "README.md": "theirs\n", "src/theirs.txt": "theirs\n" });
+  const r = cli(sb, ["merge", built.id, built.branch]);
+  assert.equal(r.code, 6, r.out);
+  assert.equal(r.json.result, "docs-conflict");
+  assert.deepEqual(r.json.files, ["README.md"]);
+  assert.match(readFileSync(join(r.json.worktree, "README.md"), "utf8"), /<<<<<<<[\s\S]*mine[\s\S]*theirs/);
+  assert.match(readFileSync(join(sb.work, `factory/tickets/${built.id}.md`), "utf8"), /status: approved/);
+  return { sb, ...built, tree: r.json.worktree };
+}
+
+test("merge: a conflict only in documents is exit code 6; after the texts are joined the second merge checks and merges", () => {
+  const { sb, id, branch, tree } = docsConflict({ commands: { check: "exit 1", full: "echo run >> ../full-runs" } });
+  assert.equal(existsSync(join(tree, "..", "full-runs")), false);
+  write(tree, "README.md", "theirs\nmine\n");
+  const r = cli(sb, ["merge", id, branch]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(git(sb.bare, "show", "main:README.md"), "theirs\nmine");
+  assert.match(git(sb.bare, "show", "main:src/app.txt"), /four/);
+  assert.equal(git(sb.bare, "show", "main:src/theirs.txt"), "theirs");
+  assert.equal(readFileSync(join(tree, "..", "full-runs"), "utf8"), "run\n");
+});
+
+test("merge: joined documents still go through the check, and a failure is exit code 4", () => {
+  const { sb, id, branch, tree } = docsConflict();
+  write(tree, "README.md", "theirs\nmine\n");
+  moveMain(sb, { FAIL: "the two changes do not work together\n" });
+  assert.equal(cli(sb, ["merge", id, branch]).code, 4);
+  assert.equal(git(sb.bare, "show", "main:README.md"), "theirs");
+});
+
+test("merge: after a documents conflict, changed code or conflict marks left in the text are exit code 3", () => {
+  for (const spoil of [
+    (tree) => write(tree, "README.md", readFileSync(join(tree, "README.md"), "utf8")),
+    (tree) => (write(tree, "README.md", "theirs\nmine\n"), write(tree, "src/app.txt", "sneaked in\n")),
+    (tree) => (write(tree, "README.md", "theirs\nmine\n"), write(tree, "src/app.txt", "sneaked in\n"), git(tree, "commit", "--quiet", "-a", "-m", "by the agent")),
+  ]) {
+    const { sb, id, branch, tree } = docsConflict();
+    const head = git(tree, "rev-parse", "HEAD");
+    spoil(tree);
+    const r = cli(sb, ["merge", id, branch]);
+    assert.equal(r.code, 3, r.out);
+    assert.equal(git(sb.bare, "show", "main:README.md"), "theirs");
+    assert.equal(git(tree, "rev-parse", "HEAD"), head);
+    assert.equal(git(tree, "status", "--porcelain"), "");
+  }
+});
+
+test("merge: a conflict in a document and in code, or a deleted document, is exit code 3", () => {
+  const sb = sandbox();
+  const both = approvedBuild(sb, { "README.md": "mine\n", "src/app.txt": "mine\n" });
+  moveMain(sb, { "README.md": "theirs\n", "src/app.txt": "theirs\n" });
+  assert.equal(cli(sb, ["merge", both.id, both.branch]).code, 3);
+
+  const sb2 = sandbox();
+  moveMain(sb2, { "README.md": "old\n" });
+  git(sb2.work, "pull", "--quiet", "origin", "main");
+  const gone = approvedBuild(sb2, { "README.md": "mine\n" });
+  const other = join(sb2.dir, "deleter");
+  git(sb2.dir, "clone", "--quiet", sb2.bare, other);
+  git(other, "rm", "--quiet", "README.md");
+  git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "--quiet", "-m", "delete");
+  git(other, "push", "--quiet", "origin", "main");
+  assert.equal(cli(sb2, ["merge", gone.id, gone.branch]).code, 3);
+});

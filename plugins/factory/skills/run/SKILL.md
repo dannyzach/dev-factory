@@ -192,6 +192,15 @@ suite once (`commands.full`; without it, the fast check if something came
 in), pushes, opens the pull request, waits for CI when
 the project requires it, and merges.
 - exit 0: merged.
+- exit 6 (conflict only in documents): no new build and no graders. The merge
+  waits in `worktree`. Launch one `factory:reviewer`: `Do not run
+  code-review. In <worktree>, the files <files> hold conflict marks from a
+  merge of the default branch. Edit only these files, and run no git command
+  that changes something. Keep what both sides say, once: two new sections
+  both stay, and a line that both sides changed becomes one line with both
+  changes. Remove the marks. Reply with one line.`
+  Then run the same `factory merge` command again. It refuses a join that
+  touched another file (exit 3), runs the checks, and merges.
 - exit 3 (conflict with the default branch): if the ticket has builds left,
   `factory set <id> building`, and go back to step 5 for this ticket with
   `CONTINUE FROM: <branch>` and the feedback "Merge conflict with the latest
