@@ -41,6 +41,9 @@ to the ticket's question.
 4. Run `factory preflight`. If it fails, print the problems and stop.
 5. Run `factory set <id> approved "approved by the owner"`, then `factory merge <id> <branch>`.
    - exit 0: merged.
+   - exit 6: a conflict only in documents. Do what step 9 of
+     `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md` says for exit 6, then run the
+     same `factory merge` command again.
    - exit 3: `factory set <id> needs-human "merge conflict with the default branch"`.
      Tell the owner that `/factory:run <id>` is not possible for a parked
      ticket, and that the simplest way is `/factory:reject <id> conflict` and a new ticket.
