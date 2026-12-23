@@ -16,7 +16,7 @@ plugins/factory/
   agents/                           the stations: spec-writer, architect, builder,
                                     evaluator, robustness, approver, reviewer
                                     (reviewer runs Anthropic's /code-review skill)
-  skills/                           init, design, add, board, run, approve, reject, improve
+  skills/                           init, design, add, bugfix, board, run, approve, reject, improve
   hooks/hooks.json                  edit check and the builder's stop cord
   scripts/cli.mjs                    the deterministic half: ledger, gate, merge queue
   templates/                        files that /factory:init and /factory:design copy into a project

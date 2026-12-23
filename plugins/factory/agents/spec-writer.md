@@ -73,6 +73,9 @@ no
 - Three to six acceptance criteria. One or two are enough for a small defect or cleanup.
   Each one names how it is checked.
 - For a defect, criterion 1 is a test that fails on the code as it is now.
+  If the ticket has `## Root cause` and `## Solution`, they are proved: the
+  spec carries out that solution. If the code shows that it cannot work,
+  write `needs human: <why>`, do not choose another one.
 - `files` is a hard limit. A script fails the build if the builder changes a
   code file that is not on the list. Include files to delete. If the project
   keeps a system specification or a module list that this change makes

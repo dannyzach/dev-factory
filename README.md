@@ -75,6 +75,7 @@ finds the project's commands, asks what must always go to you, and writes
 | `/factory:design <your spec files or links>` | Use your own specification as it is: copy it word for word into `docs/spec/` and only split it into features (F-n). Contradictions become questions to you, never decisions. The architect checks the copies and the split, you approve it |
 | `/factory:design F-n` | Plan one feature when it is next: its design, the feature tests that say when it is done, and two to four tickets. The architect reviews the plan, you approve it, then it files the tickets. The last ticket writes the feature tests |
 | `/factory:add <title> [details]` | File a ticket. An agent can file one too, with steps, actual and expected; if it is not a defect, it waits for the owner's yes |
+| `/factory:bugfix <what goes wrong, or id>` | Analyse one bug and file a ticket: five whys, the root cause, a proposed solution, a check of it on a sample of live data. It builds nothing: `/factory:run <id>` does |
 | `/factory:run [F-n \| N \| id \| all]` | Run the line. `F-1` builds that feature's tickets and says when the feature is done. It does not ask questions during the run |
 | `/factory:board` | All tickets by status, and the numbers |
 | `/factory:approve <id>` | Accept a built ticket that waits for you. It merges. After a run you can also just answer its question in the chat ("yes", "A"): the run approves and goes on by itself |
