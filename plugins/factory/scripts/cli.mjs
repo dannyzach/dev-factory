@@ -35,7 +35,8 @@
 //   hook edit | hook builder-stop   called by the plugin's hooks, not by people
 //
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -87,8 +88,8 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function run(cmd, args, cwd) {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+function run(cmd, args, cwd, env = {}) {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trimEnd() };
 }
 
@@ -527,16 +528,54 @@ function touchedTests(mainRoot, worktree, cfg) {
 const quote = (p) => `'${p.replace(/'/g, "'\\''")}'`;
 
 // The fast check: commands.check, with {tests} replaced by the test files the
-// change touches. It runs at the builder, the gate and the graders. mainRoot
+// change touches. It runs when the builder ends, at the gate and in code review. mainRoot
 // is the line's checkout: the change is measured from where the worktree left it.
-function runCheck(cwd, cfg, mainRoot = root()) {
+// 'again' runs it also when it passed on the same code.
+function runCheck(cwd, cfg, mainRoot = root(), again = false) {
   let command = cfg.commands.check;
   if (command.includes("{tests}")) {
     const tests = touchedTests(mainRoot, cwd, cfg);
     if (!tests.length) return { ok: true, detail: "no test file touches this change: the full suite runs before the merge" };
     command = command.replace("{tests}", tests.map(quote).join(" "));
   }
-  return runCommand(command, cwd, cfg);
+  return again ? runCommand(command, cwd, cfg) : runOnce(command, cwd, cfg);
+}
+
+// A folder that all worktrees of the repository share. It is not in git.
+function sharedDir(cwd) {
+  const dir = join(resolve(cwd, gitIn(cwd, ["rev-parse", "--git-common-dir"]).out.trim()), "factory");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// The id of the code in a worktree as it is now, committed or not: git's hash
+// of all its files, made in a copy of the index. Ignored files do not count.
+function codeId(worktree) {
+  const index = join(sharedDir(worktree), `index-${process.pid}`);
+  const own = resolve(worktree, gitIn(worktree, ["rev-parse", "--git-path", "index"]).out.trim());
+  if (existsSync(own)) copyFileSync(own, index);
+  const env = { GIT_INDEX_FILE: index };
+  // .factory/ holds the line's own notes. Not every project ignores it.
+  const steps = [["add", "-A"], ["rm", "-r", "-q", "--cached", "--ignore-unmatch", ".factory"], ["write-tree"]];
+  let r;
+  for (const step of steps) if (!(r = run("git", step, worktree, env)).ok) break;
+  rmSync(index, { force: true });
+  // git can print a warning (line ends) next to the hash.
+  return (r.ok && r.out.match(/^[0-9a-f]{40,64}$/m)?.[0]) || "";
+}
+
+// Stations check the same code one after the other. A command that passed on
+// exactly this code gives its saved result. A failure is never saved, and the
+// check before the merge never comes here.
+function runOnce(command, cwd, cfg) {
+  const code = codeId(cwd);
+  if (!code) return runCommand(command, cwd, cfg);
+  const rules = [command, cfg.commands.setup, cfg.maxSkippedTests, cfg.skippedPattern];
+  const saved = join(sharedDir(cwd), `passed-${createHash("sha256").update(JSON.stringify([code, ...rules])).digest("hex")}`);
+  if (existsSync(saved)) return { ok: true, detail: `${readFileSync(saved, "utf8")}\n(not run again: it passed on the same code)` };
+  const r = runCommand(command, cwd, cfg);
+  if (r.ok) writeFileSync(saved, r.detail);
+  return r;
 }
 
 // Runs a test command and fails it when tests were skipped: a suite that
@@ -669,12 +708,17 @@ function park(t, note) {
   appendEvent(t, "needs-human", { from, to: "needs-human", note });
 }
 
+// Which checkout runs the line for a ticket. The builder's hook reads it: a
+// session can run the line in a worktree of its own, and the hook is not told.
+const lineFile = (cwd, id) => join(sharedDir(cwd), `line-${id}`);
+
 function setStatus(id, status, note) {
   if (!STATUSES.includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
   const t = getTicket(id);
   const from = t.status;
   t.status = status;
   writeTicket(t);
+  if (status === "building") writeFileSync(lineFile(root(), id), root());
   appendEvent(t, status === "needs-human" ? "needs-human" : "status", { from, to: status, ...(note ? { note } : {}) });
   console.log(`${id}: ${from} -> ${status}`);
 }
@@ -1176,7 +1220,7 @@ function merge(id, branch) {
       finishMerge(t, { result: "checks-failed", detail: `the full suite, with the latest ${cfg.defaultBranch}: ${full.detail}` }, branch, 4);
     }
   } else if (sha !== before || last?.result === "docs-conflict") {
-    const check = runCheck(worktree, cfg);
+    const check = runCheck(worktree, cfg, root(), true);
     if (!check.ok) {
       cleanup();
       finishMerge(t, { result: "checks-failed", detail: `after bringing in ${cfg.defaultBranch}: ${check.detail}` }, branch, 4);
@@ -1309,11 +1353,16 @@ function hookBuilderStop() {
   const MAX_BLOCKS = 3;
   const input = readHookInput();
   const message = input.last_assistant_message ?? "";
-  const mainRoot = process.env.CLAUDE_PROJECT_DIR ?? "";
   const worktree = message.match(/^WORKTREE: (.+)$/m)?.[1]?.trim() || input.cwd || "";
   const id = message.match(/^TICKET: (\S+)/m)?.[1] ?? "";
-  if (!mainRoot || !worktree || !existsSync(worktree) || !existsSync(join(mainRoot, "factory", "config.json"))) return;
+  if (!worktree || !existsSync(worktree) || !run("git", ["rev-parse", "--git-dir"], worktree).ok) return;
+  const isLine = (dir) => dir && existsSync(join(dir, "factory", "config.json"));
+  const known = id && existsSync(lineFile(worktree, id)) ? readFileSync(lineFile(worktree, id), "utf8") : "";
+  const mainRoot = isLine(known) ? known : process.env.CLAUDE_PROJECT_DIR;
+  if (!isLine(mainRoot)) return;
   if (!id) return block("End with the required report. It must start with the line 'TICKET: <id>'.");
+  // The builder cannot correct a checkout with no spec. The line's own gate runs after this.
+  if (!readSpec(mainRoot, id)) return;
   if (/^NOTES: .*\bIMPOSSIBLE\b/m.test(message)) return;
 
   const counter = join(worktree, ".factory", "gate-blocks");

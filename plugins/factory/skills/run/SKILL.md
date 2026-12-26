@@ -111,7 +111,8 @@ Feedback to correct:
 From each report, record: `factory log <id> build '{"round":<r>,"branch":"<b>","worktree":"<w>","agent":"<agentId>"}'`
 
 Then run the gate yourself: `factory gate <id> <worktree>`. It runs
-`commands.setup` once in a new worktree, then the checks. It prints `base`
+`commands.setup` once in a new worktree, then the checks. A check that already
+passed on the same code is not run again. It prints `base`
 (the commit where the builder's work starts) and one result per check.
 - exit 0: go to step 6. (After step 6: go to step 7.)
 - exit 1, or the report says `IMPOSSIBLE`: this build failed. If the ticket

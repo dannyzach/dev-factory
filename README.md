@@ -100,7 +100,7 @@ factory/kaizen.md       the improvement backlog
 | `defaultBranch` | The branch that receives the merges |
 | `maxParallel`, `maxRounds` | Builders at the same time (3). Builds per ticket before it waits for you (2) |
 | `commands.setup/check/e2e/screenshot/preflight` | The project's own commands. `preflight` proves that outside services are up |
-| `commands.check` with `{tests}`, `commands.full` | For a slow suite: `check` runs only the test files the change touches (`{tests}` is filled by the script) at the builder, the gate and the graders; `full` runs the whole suite once, right before each merge |
+| `commands.check` with `{tests}`, `commands.full` | For a slow suite: `check` runs only the test files the change touches (`{tests}` is filled by the script) when the builder finishes, at the gate and after code review; `full` runs the whole suite once, right before each merge. A `check` that passed is not run again on the same code |
 | `editChecks` | A fast check after each file edit, by file type |
 | `testPaths` | Where tests are. Test files are always in scope |
 | `protected` | Shared files. A ticket changes one only if its spec says so, and two such tickets do not build together |

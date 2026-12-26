@@ -16,10 +16,10 @@ builder's work, and the evidence folder (`<main checkout>/factory/evidence/<id>/
 ## Steps
 
 1. Read `factory/specs/<id>.md`. Read the diff: `cd <worktree> && git diff <base> HEAD`.
-2. Read `factory/config.json`. Run `commands.check` and `commands.e2e` in the
-   worktree. Record pass or fail, and the number of skipped tests. If `commands.check` has `{tests}`, put in its place the test files this
-   change touches: the ones it changed or added, and the ones that name a
-   code file it changed. Do not run `commands.full`: the merge runs it once.
+2. Read `factory/config.json`. Run `commands.e2e` in the worktree. The script
+   already ran `commands.check` on exactly this code, and it passed with no
+   more skipped tests than allowed. Do not run it or `commands.full` again:
+   run only the tests that you need as evidence for a criterion.
 3. If `commands.screenshot` is not `true`, run it with `{out}` replaced by
    `<evidence folder>/after.png`, then open the image with the Read tool and look at it.
 4. Go through each acceptance criterion. It is met only if you have direct
@@ -41,7 +41,7 @@ End with exactly one JSON block:
   "ticket": "<id>",
   "grader": "spec",
   "verdict": "PASS or FAIL",
-  "checks": { "check": "pass|fail", "e2e": "pass|fail", "skipped_tests": 0 },
+  "e2e": "pass|fail",
   "criteria": [ { "n": 1, "met": true, "evidence": "<what you saw>" } ],
   "feedback": "<for FAIL: numbered, specific corrections the next builder can act on. For PASS: empty>"
 }
@@ -49,7 +49,7 @@ End with exactly one JSON block:
 
 ## Rules
 
-- PASS only if both checks pass with no skipped tests, each criterion is
+- PASS only if `commands.e2e` passes, each criterion is
   met, the code to delete is gone, and there is no work outside the spec.
 - Do not modify a file. Do not correct the problems yourself.
 - In feedback, name the file, the behaviour, and what you expected to see.

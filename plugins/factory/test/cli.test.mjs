@@ -667,6 +667,91 @@ test("builder stop hook finds the touched tests when it runs inside the worktree
   assert.equal(readFileSync(join(worktree, ".factory", "ran"), "utf8"), "tests/test_app.txt\n");
 });
 
+// The line can run in a session's own worktree. CLAUDE_PROJECT_DIR is then
+// another checkout, on older code, with no spec for the ticket.
+test("builder stop hook uses the checkout that runs the line, not CLAUDE_PROJECT_DIR", () => {
+  const sb = sandbox();
+  const other = join(sb.work, ".claude", "worktrees", "other");
+  git(sb.work, "worktree", "add", "--quiet", "-b", "older", other, "main");
+  write(sb.work, "src/earlier.txt", "merged after the other checkout was made\n");
+  git(sb.work, "add", "-A");
+  git(sb.work, "commit", "--quiet", "-m", "earlier ticket");
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n" }); // no test added
+  const input = JSON.stringify({ last_assistant_message: `TICKET: ${id}\nWORKTREE: ${worktree}\nBRANCH: wt-${id}`, cwd: worktree });
+  const hook = () => cli(sb, ["hook", "builder-stop"], { input, cwd: worktree, env: { CLAUDE_PROJECT_DIR: other } });
+
+  // Not known where the line runs: the builder cannot correct that, so it is not blocked.
+  assert.equal(hook().out.trim(), "");
+
+  cli(sb, ["set", id, "building"]);
+  const r = hook();
+  assert.equal(r.json?.decision, "block", r.out);
+  assert.match(r.json.reason, /tests_added/);
+  assert.doesNotMatch(r.json.reason, /no spec|scope/);
+
+  write(worktree, "tests/test_app.txt", "test one\ntest four\n");
+  git(worktree, "commit", "--quiet", "-am", "test");
+  assert.equal(hook().out.trim(), "");
+});
+
+test("a check that passed is not run again on the same code; changed code, a failure and the merge run it", () => {
+  const sb = sandbox({ commands: { check: "echo run >> \"$RUNS\"; echo 7 passed; ! grep -q BAD src/app.txt" } });
+  const log = join(sb.dir, "runs");
+  const env = { RUNS: log };
+  const runs = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").length - 1 : 0);
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { branch, worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  cli(sb, ["set", id, "building"]);
+  const input = JSON.stringify({ last_assistant_message: `TICKET: ${id}\nWORKTREE: ${worktree}\nBRANCH: ${branch}`, cwd: worktree });
+
+  assert.equal(cli(sb, ["hook", "builder-stop"], { input, cwd: worktree, env }).out.trim(), "");
+  assert.equal(runs(), 1);
+  const g = cli(sb, ["gate", id, worktree], { env });
+  assert.equal(g.code, 0, g.out);
+  assert.equal(runs(), 1, "the gate repeats nothing");
+  assert.match(g.json.checks.find((c) => c.check === "check").detail, /7 passed[\s\S]*not run again: it passed on the same code/);
+
+  // Code review: a change that is not committed yet is other code. The commit of it is the same code.
+  write(worktree, "src/app.txt", "one\ntwo\nthree\nFOUR\n");
+  assert.equal(cli(sb, ["check", worktree], { env }).code, 0);
+  assert.equal(runs(), 2);
+  git(worktree, "commit", "--quiet", "-am", "code-review fixes");
+  assert.equal(cli(sb, ["gate", id, worktree], { env }).code, 0);
+  assert.equal(runs(), 2);
+
+  // A new file counts too.
+  write(worktree, "tests/test_new.txt", "new\n");
+  cli(sb, ["check", worktree], { env });
+  assert.equal(runs(), 3);
+
+  // A failure is never saved.
+  write(worktree, "src/app.txt", "BAD\n");
+  assert.equal(cli(sb, ["check", worktree], { env }).code, 1);
+  assert.equal(cli(sb, ["check", worktree], { env }).code, 1);
+  assert.equal(runs(), 5);
+
+  // Another command is another check.
+  git(worktree, "checkout", "--quiet", "src/app.txt");
+  write(sb.work, "factory/config.json", readFileSync(join(sb.work, "factory/config.json"), "utf8").replace("7 passed", "8 passed"));
+  cli(sb, ["check", worktree], { env });
+  assert.equal(runs(), 6);
+});
+
+test("merge always runs the full suite, also when the same command passed on the same code", () => {
+  const command = "echo run >> \"$RUNS\"";
+  const sb = sandbox({ commands: { check: command, full: command } });
+  const log = join(sb.dir, "runs");
+  const env = { RUNS: log };
+  const id = ticketWithSpec(sb, "Add a line", SPEC);
+  const { branch, worktree } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" });
+  assert.equal(cli(sb, ["gate", id, worktree], { env }).code, 0);
+  cli(sb, ["set", id, "approved"]);
+  const m = cli(sb, ["merge", id, branch], { env });
+  assert.equal(m.code, 0, m.out);
+  assert.equal(readFileSync(log, "utf8"), "run\nrun\n");
+});
+
 test("check runs setup and the fast check with {tests} filled in, for agents", () => {
   const sb = sandbox({ commands: { setup: "touch set-up", check: "mkdir -p .factory && echo {tests} > .factory/ran && test -f set-up" } });
   const id = ticketWithSpec(sb, "Add a line", SPEC);
