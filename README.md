@@ -40,7 +40,8 @@ needs judgment.
 A ticket stops and waits (`needs-human`) when:
 
 - its request is unclear, or needs a product decision;
-- the architect blocks its design twice;
+- two written rules conflict and no later decision settles it, or the change could do damage and nothing written says what to do;
+- the architect blocks its spec twice;
 - it fails the gate or the reviewers twice;
 - it changes a protected (shared) file, touches a path in `alwaysEscalate`, changes the system
   specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or has more code lines than `maxDiffLines` (test files do not count);
@@ -111,7 +112,7 @@ factory/kaizen.md       the improvement backlog
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
 | `merge.ci` | `required`: wait for GitHub CI on the pull request. `none`: the line's own checks decide |
-| `architect.specReview`, `architect.systemReviewEvery` | `features` / `always` / `never`. With `features`, a ticket of an approved feature plan gets only its spec's new rules (`## Choices`) reviewed, and none if there are none. System review every N merges (3) |
+| `architect.specReview`, `architect.systemReviewEvery` | `features` / `always` / `never`. Each spec is checked for work that nobody asked for. With `features`, only a feature ticket without an approved plan also gets the full design review; with `always`, each spec does. System review every N merges (3) |
 
 ## What changed from the original
 

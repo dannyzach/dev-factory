@@ -64,7 +64,7 @@ function cli(sb, args, extra = {}) {
 
 function ticketWithSpec(sb, title, front) {
   const id = cli(sb, ["add", "--title", title]).out.trim();
-  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\n${front}\n---\n\n# ${id}: ${title}\n\n## Acceptance criteria\n1. It works (check: unit test)\n\n## Needs human\nno\n`);
+  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\n${front}\n---\n\n# ${id}: ${title}\n\n## Acceptance criteria\n1. It works (source: ticket) (check: unit test)\n\n## Needs human\nno\n`);
   cli(sb, ["set", id, "specced"]);
   cli(sb, ["commit-ledger", `specs for ${id}`]);
   return id;
@@ -212,33 +212,41 @@ test("spec-check finds an incomplete spec", () => {
   const r = cli(sb, ["spec-check", id]);
   assert.equal(r.code, 1);
   assert.equal(r.json.needsHuman, true);
-  assert.equal(r.json.problems.length, 3, r.out); // budget, criterion without a check, protected not declared
+  assert.equal(r.json.problems.length, 4, r.out); // budget, criterion without a check, without a source, protected not declared
 });
 
-test("spec-check says how much the architect reviews: full, only the spec's choices, or none", () => {
+test("spec-check wants a source for each criterion, and refuses a section of the agent's own rules", () => {
   const sb = sandbox();
-  write(sb.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
-  const spec = (id, type, choices) => write(sb.work, `factory/specs/${id}.md`,
-    `---\nid: ${id}\ntype: ${type}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n${choices === undefined ? "" : `\n## Choices\n${choices}\n`}\n## Needs human\nno\n`);
-  const level = (id) => cli(sb, ["spec-check", id]).json.architect;
-  const planned = cli(sb, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
-  spec(planned, "feature", "None");
-  assert.equal(level(planned), "none");
-  spec(planned, "feature", "- An end date alone means from today. Example: 'until 24.12' is 15.12-24.12.");
-  assert.equal(level(planned), "choices");
-  spec(planned, "feature", undefined);
-  assert.equal(level(planned), "full");
-  const loose = cli(sb, ["add", "--title", "b"]).out.trim();
-  spec(loose, "feature", "None");
-  assert.equal(level(loose), "full");
-  spec(loose, "defect", "None");
-  assert.equal(level(loose), "none");
+  const id = cli(sb, ["add", "--title", "Two screens"]).out.trim();
+  const spec = (criteria, more = "") => write(sb.work, `factory/specs/${id}.md`,
+    `---\nid: ${id}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n${criteria}\n${more}\n## Needs human\nno\n`);
+  const problems = () => cli(sb, ["spec-check", id]).json.problems;
+  spec("1. The list shows it (source: ticket) (check: unit test)\n2. An email shows as unknown (check: unit test)");
+  assert.match(problems().join(), /^1 criteria do not say who asked for them/);
+  spec("1. The text is new (source: conflict, D-087 over docs/design/a.html) (check: unit test)");
+  assert.deepEqual(problems(), []);
+  spec("1. An email shows as unknown (source: ) (check: unit test)");
+  assert.equal(problems().length, 1);
+  spec("1. The list shows it (source: ticket) (check: unit test)", "\n## Choices\n- An email shows as unknown.\n");
+  assert.match(problems().join(), /remove the 'Choices' section/);
+});
 
-  const always = sandbox({ architect: { specReview: "always" } });
-  write(always.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
-  const id = cli(always, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
-  write(always.work, `factory/specs/${id}.md`, `---\nid: ${id}\ntype: feature\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n\n## Choices\nNone\n\n## Needs human\nno\n`);
-  assert.equal(cli(always, ["spec-check", id]).json.architect, "full");
+test("spec-check says how much the architect reviews: full, scope or none", () => {
+  const spec = (sb, id, type) => write(sb.work, `factory/specs/${id}.md`,
+    `---\nid: ${id}\ntype: ${type}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (source: ticket) (check: unit test)\n\n## Needs human\nno\n`);
+  const levels = (specReview) => {
+    const sb = sandbox({ architect: { specReview } });
+    write(sb.work, "factory/features/F-1.md", "---\nid: F-1\ntitle: Meeting invites\n---\n");
+    const planned = cli(sb, ["add", "--title", "a", "--feature", "F-1"]).out.trim();
+    const loose = cli(sb, ["add", "--title", "b"]).out.trim();
+    return [[planned, "feature"], [loose, "feature"], [loose, "defect"]].map(([id, type]) => {
+      spec(sb, id, type);
+      return cli(sb, ["spec-check", id]).json.architect;
+    });
+  };
+  assert.deepEqual(levels("features"), ["scope", "full", "scope"]);
+  assert.deepEqual(levels("always"), ["full", "full", "full"]);
+  assert.deepEqual(levels("never"), ["none", "none", "none"]);
 });
 
 test("overlap defers a ticket that shares a file or a second ticket on protected files", () => {
@@ -708,7 +716,7 @@ test("an agent's ticket that is not a defect waits for the owner; a defect goes 
 test("spec-check --agent records the spec station and parks a spec that needs the owner", () => {
   const sb = sandbox();
   const id = cli(sb, ["add", "--title", "Needs a choice"]).out.trim();
-  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (check: unit test)\n\n## Needs human\nyes, keep the old page or drop it?\n`);
+  write(sb.work, `factory/specs/${id}.md`, `---\nid: ${id}\nfiles:\n  - src/app.txt\nline_budget: 5\n---\n\n## Acceptance criteria\n1. Works (source: ticket) (check: unit test)\n\n## Needs human\nyes, keep the old page or drop it?\n`);
   const r = cli(sb, ["spec-check", id, "--agent", "a123"]);
   assert.equal(r.json.needsHuman, true, r.out);
   const ticket = readFileSync(join(sb.work, `factory/tickets/${id}.md`), "utf8");
@@ -736,18 +744,17 @@ test("escalation-check --park records the escalation and parks the ticket; witho
   assert.equal(events.find((e) => e.stage === "approve").decision, "ESCALATE");
 });
 
-test("merge records each line of the spec's Choices as a decision", () => {
+test("merge never records a rule of the spec as a decision, also from an old spec with Choices", () => {
   const sb = sandbox();
   const id = ticketWithSpec(sb, "With choices", SPEC);
   const spec = join(sb.work, `factory/specs/${id}.md`);
-  writeFileSync(spec, `${readFileSync(spec, "utf8")}\n## Choices\n- Dates show as dd/mm/yyyy.\n- An empty list shows a dash.\n`);
+  writeFileSync(spec, `${readFileSync(spec, "utf8")}\n## Choices\n- An empty list shows a dash.\n`);
   cli(sb, ["commit-ledger", "choices"]);
   const { branch } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n" });
   cli(sb, ["set", id, "approved"]);
   assert.equal(cli(sb, ["merge", id, branch]).code, 0);
-  const decisions = readFileSync(join(sb.work, "factory/decisions.md"), "utf8");
-  assert.match(decisions, new RegExp(`${id}: Dates show as dd/mm/yyyy\\. \\(made in the spec, passed by the graders\\)`));
-  assert.match(decisions, /An empty list shows a dash/);
+  const file = join(sb.work, "factory/decisions.md");
+  assert.doesNotMatch(existsSync(file) ? readFileSync(file, "utf8") : "", /shows a dash/);
   assert.equal(git(sb.work, "status", "--porcelain"), "");
 });
 

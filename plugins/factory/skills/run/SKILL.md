@@ -69,19 +69,21 @@ Prompt: `Write the spec for <id>.` Then, for each ticket:
    - `needsHuman` is true: it parked the ticket with the spec's question. Drop the ticket.
    - `ok` is false: send the problems to a new spec-writer one time. If it
      still fails: `factory set <id> needs-human "spec incomplete: <problems>"`.
-2. Architect review, as `spec-check` says in `architect`: `full`, `choices`
-   or `none`. A ticket of an approved feature plan gets only `choices`: the
-   architect reviewed the plan, so only the rules the spec adds are new. With
-   `none`, skip this step. Otherwise launch one `factory:architect` per spec
-   in the same message. Prompt: `Spec review for <id>.`, and for `choices`:
-   `Spec review for <id>, choices only.`
+2. Architect review, as `spec-check` says in `architect`: `full`, `scope` or
+   `none`. With `scope` the architect only looks for what nobody asked for.
+   With `none`, skip this step. Otherwise launch one `factory:architect` per spec
+   in the same message. Prompt: `Spec review for <id>.`, and for `scope`:
+   `Spec review for <id>, scope only.`
    - BLOCK: send the BLOCK findings to a new spec-writer one time, run
      `spec-check` and the architect again. Still BLOCK:
      `factory set <id> needs-human "architect: <finding in one plain sentence>"`.
    - Record: `factory log <id> architect '{"verdict":"PASS|BLOCK","notes":"<short>","agent":"<agentId>"}'`
 3. `factory set <id> specced`.
 
-A spec's `## Choices` are never a question to the owner, here or in the report.
+Add no work to a ticket. Do not put a note from a review, an old bug or an idea
+of your own in a ticket, a spec or a prompt, not even as "take it if it fits":
+it goes under "Found, not built" in the report. Prompts carry only what this
+text says, and the owner's rules on how to work.
 
 Then `factory commit-ledger "factory: specs for <ids>"`, so each worktree starts with its spec.
 
@@ -185,8 +187,6 @@ after a build. For each ticket that passed, run in one call:
 
 ### 9. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.
-The merge records each line of the spec's `## Choices` section as a decision.
-They go in the report as information, not as a question.
 It brings the latest default branch into the ticket branch, runs the full
 suite once (`commands.full`; without it, the fast check if something came
 in), pushes, opens the pull request, waits for CI when
@@ -243,10 +243,9 @@ Waiting for you (<n>):
     Why it stopped: <one plain sentence>
     Your choice: <what each answer does, as A, B, ...>. I recommend: <one option, and why>.
 Not started (<n>): <ids, and why>
-Old bugs found, not fixed (<n>): <id>: <one plain sentence each>
+Found, not built (<n>): <one plain sentence each: old bugs, and notes of the reviews>
 Tokens: <id>: spec <n>, architect <n>, build <n>, code review <n>, graders <n>, total <n>  (from `factory tokens`: input + cache write + output; cache read apart)
 Lines, code (tests): <id>: build +<a> −<r> (+<a> −<r>), code review ..., total ...  (from `factory lines`; one entry per round)
-Recorded as decisions (<n>): <D-id>: <choice>. Say so if one is wrong.
 <one question: "Merge T-002?" or "T-003: A or B?">
 ```
 
@@ -269,6 +268,7 @@ one line: `Factory: <n> merged, <n> waiting for you.`
 ## Rules of the line
 
 - You are the only writer of `factory/tickets/` and `factory/runs/`, and only through the CLI.
+- Only the owner's own words are an owner decision. Never record a choice of an agent as one.
 - Never edit product code, a spec, or the plugin. A correction goes back through a builder.
 - Never skip the gate or a grader, and never overrule them. If you think a
   check is wrong, park the ticket and say so in the report: the check is

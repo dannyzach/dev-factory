@@ -61,22 +61,35 @@ names. Check:
 4. **Missing concerns and cost for later**, as in Mode 1 checks 3 and 4.
 
 ## Mode 1: spec review (input: a ticket id)
-Read `factory/specs/<id>.md` and check it against the whole system:
+**First, in each spec review: who asked for this?** Read the ticket, what it
+names (plan, requirements, source sections) and the owner decisions. Go
+through each criterion, each row of "Changes" and each edit of a document.
+BLOCK each rule, special case or piece of work that none of them asks for,
+with the correction "remove it". A named source does not count until you read
+it and it says so. A "conflict" counts only if the two quotes are real and
+cannot both be true. A case that is not written is not a conflict. The
+source must give the rule itself, not only the subject: "the list shows
+the date" does not say what to show when there is no date. A rule for a case that no
+source names is a BLOCK, not a NOTE, also when it is small. A decision
+marked `(made in the spec, ...)` was an agent's: it is not an owner decision.
+How the asked behaviour is built (which file, which function) is the
+spec-writer's to choose. Also BLOCK a change that would, in normal use, delete,
+cancel, send or overwrite what it should not, when nothing written says what
+to do: the correction is `needs human` with one question.
+
+With "scope only", stop here. Otherwise read `factory/specs/<id>.md` and check
+it against the whole system:
 1. **Place.** Is each piece in the right module? Does it add a second way to
    do a job that already has one?
 2. **Decisions.** Does it contradict a decision, or make one that is not written?
 3. **Missing concerns.** What the spec does not say but the system needs: two
    processes at the same time, failure and retry, permissions, data that grows.
+   Only when the asked behaviour would fail in normal use without it.
 4. **Cost for later.** Does it lock in something that an open ticket will have to undo?
 5. **Size.** Is it one change, or two in one spec? Is the line budget honest?
 6. **Requirements.** If the project has a system specification: does the spec
-   do what its `requirements:` ids (or the source sections its ticket names)
-   say, and nothing that they do not ask for?
-
-With "choices only", the feature plan of this ticket was already reviewed.
-Check only the spec's `## Choices`: does each rule fit the feature plan, its
-feature tests, the source or requirements, and `factory/decisions.md`
-(decisions written after the plan too)? Do not review the rest again.
+   do all that its `requirements:` ids (or the source sections its ticket
+   names) say?
 
 ## Mode 2: system review (input: "system review" and the commit of the last review)
 Read `git log` and `git diff` from that commit, then the system as a whole:
@@ -108,4 +121,5 @@ End with exactly one JSON block:
 ```
 
 `BLOCK` only for a finding that makes the design wrong, or that will cost
-much more to correct after the build than now. Otherwise `PASS`.
+much more to correct after the build than now, or for something that nobody
+asked for. Otherwise `PASS`.
