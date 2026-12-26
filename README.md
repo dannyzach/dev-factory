@@ -43,8 +43,10 @@ A ticket stops and waits (`needs-human`) when:
 - two written rules conflict and no later decision settles it, or the change could do damage and nothing written says what to do;
 - the architect blocks its spec twice;
 - it fails the gate or the reviewers twice;
-- it changes a protected (shared) file, touches a path in `alwaysEscalate`, changes the system
-  specification (`systemSpec`), deletes a file its spec does not list, has a destructive database migration, or has more code lines than `maxDiffLines` (test files do not count);
+- it changes a protected (shared) file or a path in `alwaysEscalate` that you did not approve with the feature's plan (`sensitive_files`);
+- it changes the factory's own settings (`.claude/`, `.github/`, `factory/config.json`), when they are in `alwaysEscalate`: a plan cannot approve these;
+- it deletes a file its spec does not list, or has a destructive database migration;
+- it changes a line of the system specification (`systemSpec`) that has no source in the ticket, the plan or your decisions;
 - the approver sees a change to stored data, permissions, dependencies, or
   something the ticket did not ask for;
 - `merge.auto` is `false` (then each ticket waits for you).
@@ -104,11 +106,11 @@ factory/kaizen.md       the improvement backlog
 | `editChecks` | A fast check after each file edit, by file type |
 | `testPaths` | Where tests are. Test files are always in scope |
 | `protected` | Shared files. A ticket changes one only if its spec says so, and two such tickets do not build together |
-| `escalateProtected` | `true`: a change to a protected file always goes to you |
-| `alwaysEscalate` | Paths that always go to you |
+| `escalateProtected` | `true`: a change to a protected file goes to you, unless you approved the file with the feature's plan |
+| `alwaysEscalate` | Paths that go to you, unless you approved the file with the feature's plan. `.claude/`, `.github/`, `factory/config.json`, `CLAUDE.md` and `AGENTS.md` cannot be approved in a plan |
 | `flowDocs` | Documents a builder may update outside its spec's file list. These, and `.md` files at the top level, in `docs/` or among the tests, can be shared by tickets that build at the same time. A merge conflict only in such documents is joined and checked, with no new build. Not for `CLAUDE.md`, `AGENTS.md`, the system specification, or a file in `protected` or `alwaysEscalate` |
-| `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. With your own specification, it lists the copies in `docs/spec/` and the features. A change to it always goes to you |
-| `maxDiffLines` | Changes with more code lines go to you; test files do not count (400) |
+| `systemSpec` | Path of the system specification that `/factory:design` writes. Each requirement id in a ticket spec must be in it. With your own specification, it lists the copies in `docs/spec/` and the features. The approver checks that each changed line has a source. To see each change yourself, add the file to `alwaysEscalate` |
+| `maxDiffLines` | A change with more code lines is marked as big in the report; test files do not count (400) |
 | `maxSkippedTests`, `skippedPattern` | Skipped tests fail the check (0) |
 | `merge.auto` | `false`: nothing merges without you |
 | `merge.ci` | `required`: wait for GitHub CI on the pull request. `none`: the line's own checks decide |

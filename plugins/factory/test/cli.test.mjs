@@ -260,7 +260,7 @@ test("overlap defers a ticket that shares a file or a second ticket on protected
   assert.deepEqual(r.deferred.map((x) => x.id), [b, d]);
 });
 
-test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.auto", () => {
+test("escalation-check: protected paths, unlisted deletes, and merge.auto", () => {
   const sb = sandbox({ alwaysEscalate: [".github/"], maxDiffLines: 3 });
   const id = ticketWithSpec(sb, "Risky", SPEC);
   const { branch } = build(sb, id, { ".github/workflows/ci.yml": "a\nb\nc\nd\n" });
@@ -268,7 +268,7 @@ test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.
   git(join(sb.work, ".claude", "worktrees", branch), "commit", "--quiet", "-m", "delete");
   const r = cli(sb, ["escalation-check", id, branch]).json;
   assert.equal(r.mustEscalate, true);
-  assert.equal(r.reasons.length, 4, JSON.stringify(r.reasons)); // CI path, unlisted delete, shared file, size
+  assert.equal(r.reasons.length, 3, JSON.stringify(r.reasons)); // CI path, unlisted delete, shared file
 
   const quiet = sandbox({ merge: { auto: false } });
   const id2 = ticketWithSpec(quiet, "Small", SPEC);
@@ -276,17 +276,20 @@ test("escalation-check: protected paths, unlisted deletes, big diffs, and merge.
   assert.match(cli(quiet, ["escalation-check", id2, small.branch]).json.reasons[0], /owner's approval/);
 });
 
-test("escalation-check counts only code lines against maxDiffLines, not test lines", () => {
+test("escalation-check: a big change is a note, not a stop; test lines do not count", () => {
   const sb = sandbox({ maxDiffLines: 3 });
   const id = ticketWithSpec(sb, "Tested", SPEC);
   const { branch } = build(sb, id, { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "1\n2\n3\n4\n5\n6\n7\n8\n" });
   const r = cli(sb, ["escalation-check", id, branch]).json;
   assert.equal(r.mustEscalate, false, JSON.stringify(r.reasons));
   assert.equal(r.diffLines, 1);
+  assert.deepEqual(r.notes, []);
 
   const id2 = ticketWithSpec(sb, "Big", SPEC);
   const big = build(sb, id2, { "src/app.txt": "1\n2\n3\n4\n5\n6\n" });
-  assert.match(cli(sb, ["escalation-check", id2, big.branch]).json.reasons.join(), /code diff is 9 lines \(limit 3; tests are not counted\)/);
+  const b = cli(sb, ["escalation-check", id2, big.branch, "--park"]).json;
+  assert.equal(b.mustEscalate, false, JSON.stringify(b.reasons));
+  assert.match(b.notes.join(), /big change: 9 code lines \(more than 3; tests are not counted\)/);
 });
 
 test("gate lets the code go over line_budget by 5% at most, rounded up", () => {
@@ -583,11 +586,51 @@ test("next F-n gives only that feature's tickets, and feature F-n says when it i
   assert.notEqual(cli(sb, ["feature", "F-9"]).code, 0);
 });
 
-test("escalation-check sends a change to the system spec to the owner", () => {
+test("escalation-check: a change to the system spec goes to the approver, not to the owner", () => {
+  const change = "files:\n  - docs/system-spec.md\nno_test_needed: yes\nline_budget: 0";
   const sb = sandbox({ systemSpec: "docs/system-spec.md" });
-  const id = ticketWithSpec(sb, "Change the system", "files:\n  - docs/system-spec.md\nno_test_needed: yes\nline_budget: 0");
+  const id = ticketWithSpec(sb, "Change the system", change);
   const { branch } = build(sb, id, { "docs/system-spec.md": SYSTEM_SPEC });
-  assert.deepEqual(cli(sb, ["escalation-check", id, branch]).json.reasons, ["changes the system specification docs/system-spec.md, which only the owner approves"]);
+  const r = cli(sb, ["escalation-check", id, branch]).json;
+  assert.equal(r.mustEscalate, false, JSON.stringify(r.reasons));
+  assert.match(r.notes.join(), /changes the system specification docs\/system-spec\.md: each changed line needs a source/);
+
+  // A project that wants to see each change lists the file in alwaysEscalate.
+  const strict = sandbox({ systemSpec: "docs/system-spec.md", alwaysEscalate: ["docs/system-spec.md"] });
+  const id2 = ticketWithSpec(strict, "Change the system", change);
+  const b = build(strict, id2, { "docs/system-spec.md": SYSTEM_SPEC });
+  assert.equal(cli(strict, ["escalation-check", id2, b.branch]).json.mustEscalate, true);
+});
+
+test("escalation-check: a sensitive file that the feature's plan names does not stop its tickets", () => {
+  const plan = (files) => `---\nid: F-1\ntitle: Pages\nrequirements: []\nsensitive_files: [${files}]\n---\n\n# F-1\n`;
+  const sb = sandbox({ alwaysEscalate: [".github/", "src/page.txt", "db/", "CLAUDE.md"], migrations: { path: "db/", destructive: "\\bDROP\\b" } });
+  write(sb.work, "factory/features/F-1.md", plan('src/page.txt, "src/shared.txt", .github/ci.yml, CLAUDE.md, db/1.sql, db/2.sql'));
+  const front = "files:\n  - src/**\n  - .github/**\n  - db/**\n  - CLAUDE.md\ntouches_protected: yes\nline_budget: 50";
+  const make = (title, files, feature) => {
+    const id = ticketWithSpec(sb, title, front);
+    if (feature) {
+      const file = join(sb.work, `factory/tickets/${id}.md`);
+      writeFileSync(file, readFileSync(file, "utf8").replace("source: manual", `source: manual\nfeature: ${feature}`));
+      cli(sb, ["commit-ledger", "feature"]);
+    }
+    const { branch } = build(sb, id, files);
+    return cli(sb, ["escalation-check", id, branch]).json;
+  };
+  const both = { "src/page.txt": "page\n", "src/shared.txt": "changed\n" };
+
+  const named = make("Named in the plan", both, "F-1");
+  assert.deepEqual(named.reasons, []);
+  assert.match(named.notes.join(), /src\/page\.txt.*approved in the plan of F-1/);
+  assert.match(named.notes.join(), /src\/shared\.txt.*approved in the plan of F-1/);
+
+  assert.equal(make("No feature", both).reasons.length, 2);
+  assert.equal(make("A feature with no plan", both, "F-2").reasons.length, 2);
+
+  // The factory's own settings and a destructive migration stop, whatever the plan says.
+  assert.equal(make("Settings", { ".github/ci.yml": "x\n", "CLAUDE.md": "x\n" }, "F-1").reasons.length, 2);
+  assert.deepEqual(make("Adds a table", { "db/1.sql": "CREATE TABLE a;\n" }, "F-1").reasons, []);
+  assert.deepEqual(make("Drops a table", { "db/2.sql": "DROP TABLE a;\n" }, "F-1").reasons, ["migration db/2.sql contains DROP"]);
 });
 
 // ---------- a computer without the gh tool ----------

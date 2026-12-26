@@ -66,6 +66,7 @@ ticket is to make it green.
   approves each change: `.claude/`, `.github/`, `factory/config.json`,
   dependency files and lockfiles, database structure, permissions, and what a
   client sees directly (templates, generated documents). Use real paths from the tree.
+  Not the system specification: the approver checks its changes line by line.
 - **migrations**: if schema changes are SQL files in one folder, set
   `{ "path": "<dir>/", "destructive": "\\b(DROP|RENAME|DELETE)\\b" }`.
 - **merge.auto**: ask the owner: "When all checks pass and no rule above

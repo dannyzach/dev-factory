@@ -1001,11 +1001,28 @@ function tokens(id) {
   console.log(JSON.stringify({ id, steps, total, missing }, null, 2));
 }
 
-// With --park, a change that must go to the owner is recorded and parked here.
+// The factory's own settings and the texts that steer agents: a plan cannot
+// approve a change to them in advance.
+const FACTORY_SETTINGS = [".claude/", ".github/", "factory/config.json", "**/CLAUDE.md", "**/AGENTS.md"];
+
+// The sensitive files that the owner approved with the plan of this ticket's
+// feature: 'sensitive_files: [a, b]' in factory/features/<F-n>.md. Exact paths only.
+function approvedInPlan(t) {
+  const file = join(paths().features, `${t.feature}.md`);
+  if (!t.feature || !existsSync(file)) return [];
+  const front = readFileSync(file, "utf8").replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const list = front.match(/^sensitive_files:\s*\[(.*)\]/m)?.[1] ?? "";
+  return list.split(",").map((p) => p.trim().replace(/^["'`]|["'`]$/g, "")).filter((p) => p && !matches(p, FACTORY_SETTINGS));
+}
+
+// 'reasons' send the change to the owner. 'notes' do not: the approver and the
+// report get them. With --park, a change with a reason is recorded and parked here.
 function escalationCheck(id, branch, parkIt) {
   if (!id || !branch) fail("usage: factory escalation-check <id> <branch> [--park]");
   const cfg = config();
+  const t = getTicket(id);
   const spec = readSpec(root(), id);
+  const approved = approvedInPlan(t);
   const base = git(["merge-base", "HEAD", branch]).out.trim();
   const files = git(["diff", "--name-status", "--no-renames", base, branch]).out.split("\n").filter(Boolean);
   // Tests do not count: a well-tested change is not a riskier change.
@@ -1013,13 +1030,17 @@ function escalationCheck(id, branch, parkIt) {
     .map((row) => row.split("\t")).filter(([, , path]) => !matches(path, cfg.testPaths))
     .reduce((sum, [a, d]) => sum + (Number(a) || 0) + (Number(d) || 0), 0);
   const reasons = [];
+  const notes = [];
   if (!cfg.merge.auto) reasons.push("this project merges only with the owner's approval (merge.auto is false)");
   for (const row of files) {
     const [kind, path] = row.split("\t");
     if (kind.startsWith("D") && !(spec && matches(path, spec.files))) reasons.push(`deletes ${path}, which the spec does not list`);
-    if (matches(path, cfg.alwaysEscalate)) reasons.push(`touches ${path}, which always goes to the owner`);
-    if (cfg.systemSpec && path === cfg.systemSpec) reasons.push(`changes the system specification ${path}, which only the owner approves`);
-    if (cfg.escalateProtected && !kind.startsWith("A") && matches(path, cfg.protected)) reasons.push(`changes the shared file ${path}`);
+    const sensitive = [];
+    if (matches(path, cfg.alwaysEscalate)) sensitive.push(`touches ${path}, which always goes to the owner`);
+    if (cfg.escalateProtected && !kind.startsWith("A") && matches(path, cfg.protected)) sensitive.push(`changes the shared file ${path}`);
+    if (sensitive.length && !kind.startsWith("D") && approved.includes(path)) notes.push(`changes ${path}, approved in the plan of ${t.feature}`);
+    else reasons.push(...sensitive);
+    if (cfg.systemSpec && path === cfg.systemSpec) notes.push(`changes the system specification ${path}: each changed line needs a source`);
     if (cfg.migrations && path.startsWith(cfg.migrations.path)) {
       if (!kind.startsWith("A")) reasons.push(`edits existing migration ${path}`);
       else {
@@ -1028,13 +1049,12 @@ function escalationCheck(id, branch, parkIt) {
       }
     }
   }
-  if (lines > cfg.maxDiffLines) reasons.push(`code diff is ${lines} lines (limit ${cfg.maxDiffLines}; tests are not counted)`);
+  if (lines > cfg.maxDiffLines) notes.push(`big change: ${lines} code lines (more than ${cfg.maxDiffLines}; tests are not counted)`);
   if (parkIt && reasons.length) {
-    const t = getTicket(id);
     appendEvent(t, "approve", { decision: "ESCALATE", reason: reasons.join("; ") });
     park(t, reasons.join("; "));
   }
-  console.log(JSON.stringify({ id, branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons }, null, 2));
+  console.log(JSON.stringify({ id, branch, files: files.length, diffLines: lines, mustEscalate: reasons.length > 0, reasons, notes }, null, 2));
 }
 
 // ---------- commands: the merge queue ----------
