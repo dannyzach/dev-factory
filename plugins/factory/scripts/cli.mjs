@@ -28,7 +28,7 @@
 //   tokens <id>                     tokens used by each logged agent and the helpers it started, per step (JSON)
 //   lines <id> <worktree>           lines added and removed by each step (build, code review) and round (JSON)
 //   escalation-check <id> <branch> [--park]  hard rules the approver must respect (JSON); --park sends a hit to the owner
-//   merge <id> <branch>             the merge queue: push, pull request, CI, merge; records the spec's Choices as decisions
+//   merge <id> <branch>             the merge queue: push, pull request, CI, merge
 //   close                           send the ledger (factory/) to the default branch
 //   commit-ledger [message]         commit changes under factory/
 //   report [--json]                 yield, rework and escalation numbers
@@ -276,6 +276,11 @@ function specCheck(id, agent) {
     if (criteria.length < 1 || criteria.length > 6) problems.push(`${criteria.length} acceptance criteria (need 1 to 6)`);
     const unchecked = criteria.filter((l) => !/\(check:/i.test(l)).length;
     if (unchecked) problems.push(`${unchecked} criteria do not say how they are checked: add (check: ...)`);
+    // Agents added rules that nobody asked for, so each criterion names who did.
+    const unasked = criteria.filter((l) => !/\(source:\s*[^\s)]/i.test(l)).length;
+    if (unasked) problems.push(`${unasked} criteria do not say who asked for them: add (source: ...), or remove them`);
+    if (section(spec.text, "Choices") !== undefined)
+      problems.push("remove the 'Choices' section, and each rule in it that nobody asked for");
     if (!/## Needs human\n+\s*(no|yes)/i.test(spec.text)) problems.push("the 'Needs human' section must start with no or yes");
     const hit = spec.files.filter((f) => matches(f, config().protected));
     if (hit.length && !spec.touches_protected)
@@ -295,20 +300,16 @@ function specCheck(id, agent) {
   process.exit(problems.length ? 1 : 0);
 }
 
-// How much the architect reviews a spec: "full", "choices" (only the rules
-// the spec adds to its approved feature plan) or "none". A ticket of a
-// feature plan was reviewed with the plan, so only its spec's ## Choices are
-// new. A spec with no ## Choices section gets the full review.
+// How much the architect reviews a spec: "full", "scope" (only: is there
+// something that nobody asked for) or "none". The design of a planned feature
+// was reviewed with its plan, and a defect or cleanup needs no design review.
 function architectLevel(id, spec) {
   const mode = config().architect.specReview;
   if (mode === "never") return "none";
   if (mode === "always" || !spec) return "full";
-  if (spec.type !== "feature") return "none";
+  if (spec.type !== "feature") return "scope";
   const feature = getTicket(id).feature;
-  if (!feature || !existsSync(join(paths().features, `${feature}.md`))) return "full";
-  const choices = section(spec.text, "Choices")?.replace(/^[\s-]+|\s+$/g, "");
-  if (choices === undefined) return "full";
-  return !choices || /^none\.?$/i.test(choices) ? "none" : "choices";
+  return feature && existsSync(join(paths().features, `${feature}.md`)) ? "scope" : "full";
 }
 
 // The text under a "## name" heading, or undefined when there is none.
@@ -1194,10 +1195,6 @@ function merge(id, branch) {
   const sync = syncLine();
   t.status = "merged";
   writeTicket(t);
-  // The rules the spec set by itself become decisions, for the owner to see.
-  const choices = section(readSpec(root(), id)?.text ?? "", "Choices") ?? "";
-  for (const line of choices.split("\n").map((l) => l.replace(/^\s*[-*]\s*/, "").trim()))
-    if (line && !/^none\.?$/i.test(line)) decide(`${id}: ${line} (made in the spec, passed by the graders)`);
   finishMerge(t, { ...outcome, detail: sync.ok ? outcome.detail : `${outcome.detail}; but the line's checkout could not bring in the merge: ${sync.detail}` }, branch, 0);
 }
 

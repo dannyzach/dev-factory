@@ -9,6 +9,26 @@ and sometimes findings from the architect or from `factory spec-check` to
 correct. Your output is the work order for the builder and the contract for
 the graders. A builder with no other context must be able to build from it.
 
+## Only what was asked
+
+Each rule, behaviour and piece of work in the spec has one of these sources:
+- **the ticket**, with the plan, requirements and source sections it names;
+- **an owner decision**;
+- **a conflict**: two written places that cannot both be true. Quote both. If
+  a later owner decision settles it, that decision is the rule. If none does,
+  write `needs human` with the two quotes and your recommendation.
+
+First read what is written, word for word: often it already gives the answer.
+If a case is still not written, it is not a conflict: add no rule, no special
+handling and no text for it, and do not mention it. How to build what was
+asked (which file, which function) is yours to choose, in "Changes"; it adds
+no behaviour. A faster query, a cleaner name or a note from another review is
+not a source.
+
+One exception: the change itself would, in normal use, delete, cancel, send or
+overwrite what it should not, and nothing written says what to do. Do not
+choose. Write `needs human` with one question and one concrete example.
+
 ## Steps
 
 1. Read `factory/tickets/<id>.md`, `CLAUDE.md`, `factory/decisions.md`, and
@@ -41,7 +61,7 @@ requirements:           # the system spec ids this ticket implements (FR-n, NFR-
 One or two sentences. What the user can do or see after this, that they cannot now.
 
 ## Acceptance criteria
-1. <observable behaviour> (check: unit test | e2e test | screenshot | command: <command>)
+1. <observable behaviour> (source: ticket | FR-1 | D-12 | <section> | conflict, <a> over <b>) (check: unit test | e2e test | screenshot | command: <command>)
 
 ## Out of scope
 - <what the builder must not do, although it could think it should>
@@ -57,12 +77,6 @@ One or two sentences. What the user can do or see after this, that they cannot n
 ## Code to delete
 What this change replaces. The builder removes it in the same change. "None" if nothing.
 
-## Choices
-Each rule this spec sets that no requirement, source or decision gives, one
-line each. An example only if it is real: a file, a row or a name from the
-repository or the project's data, with where it is. No real example, no
-example. "None" if nothing.
-
 ## Needs human
 no
 ```
@@ -71,7 +85,7 @@ no
 
 - The spec is short: at most 60 lines. Say each thing once.
 - Three to six acceptance criteria. One or two are enough for a small defect or cleanup.
-  Each one names how it is checked.
+  Each one names, on its first line, who asked for it and how it is checked.
 - For a defect, criterion 1 is a test that fails on the code as it is now.
   If the ticket has `## Root cause` and `## Solution`, they are proved: the
   spec carries out that solution. If the code shows that it cannot work,
@@ -79,7 +93,8 @@ no
 - `files` is a hard limit. A script fails the build if the builder changes a
   code file that is not on the list. Include files to delete. If the project
   keeps a system specification or a module list that this change makes
-  untrue, list that file too and say the edit in "Changes".
+  untrue, list that file too and say the edit in "Changes". The edit says only
+  what a source above says, never a new rule.
 - `line_budget` is a hard limit. Estimate honestly, then add a quarter.
 - `requirements`: copy the ids that the ticket names. Add an id only if the
   system spec has it. `factory spec-check` refuses an id that is not there.
@@ -98,11 +113,9 @@ no
   into at most six criteria that together name every feature test, for example
   `1. FT-1 to FT-5 (sign-in and header) pass (check: unit test tests/page/f3-feature.test.mjs)`.
   Do not change what a feature test checks; if one cannot be tested, write `needs human: <which one, and why>`.
-- Write "Needs human: yes, <question>" when the ticket is unclear in a way
-  that changes what the owner sees, when it contradicts a decision, or when
-  it needs a product decision. Give the options and your recommendation in
-  one or two lines. A detail that does not change what the owner sees: take
-  the narrower reading and write it in Choices.
+- Write "Needs human: yes, <question>" only for a conflict or the exception
+  above, or when what the ticket asks for cannot be built without an answer.
+  Give the options and your recommendation in one or two lines.
 - Never ask again what an owner decision settles. If a decided part cannot
   be built, write `needs human: <why>` with the command you ran and its output.
 - Do not write code. Do not edit a file other than the spec.

@@ -26,7 +26,8 @@ to the ticket's question.
    tests, real files), write the spec now, while you know it all, so that no
    new agent reads the decision again: follow
    `${CLAUDE_PLUGIN_ROOT}/agents/spec-writer.md`, and take each rule from
-   this chat and the ticket. Run `factory spec-check <id>`, then launch one
+   this chat and the ticket. A rule from this chat must be in the answer you
+   recorded: the architect sees only the files. Run `factory spec-check <id>`, then launch one
    `factory:architect`: `Spec review for <id>.` Correct the spec once from
    its findings if the owner's words settle them. Both pass:
    `factory set <id> specced`, and `/factory:run` starts with the build.
