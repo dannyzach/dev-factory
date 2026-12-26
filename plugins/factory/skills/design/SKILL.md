@@ -112,9 +112,9 @@ I record this design?" Nothing is committed without a yes. On yes:
 2. Commit the system spec (with `docs/spec/` for the owner's spec, and
    `factory/config.json` if it changed) on a
    branch `design/<short-name>`, push it, and give the owner the link to open
-   a pull request. The owner merges it. A system spec change never merges
-   without the owner: `factory escalation-check` sends each ticket that changes
-   it to the owner.
+   a pull request. The owner merges it. Later, a ticket may
+   change it only where the ticket, the plan or an owner decision says so: the
+   approver checks each line.
 3. Record the main choices with `factory decide "Design: <choice>"`.
 
 No ticket is filed at this level. Report: the path, the architect's verdict,
@@ -142,6 +142,11 @@ open tickets, and `factory/features/` (the features before it). Write
   test, with the values the source gives. A choice the sources do not make
   (a file path, a language) is a design choice: ask the owner, do not add
   behaviour.
+- **Sensitive files** (`sensitive_files: [a, b]` at the top): each file the
+  tickets will change that is in `protected` or `alwaysEscalate` of
+  `factory/config.json`. Exact paths, no patterns. With the owner's yes, a change
+  to them does not stop the tickets of this feature. Leave out `.claude/`,
+  `.github/`, `factory/config.json`, `CLAUDE.md` and `AGENTS.md`: they always stop.
 - **Tickets:** the work, in order. Each ticket is a part of the feature that
   can be seen working, usually two to four per feature. Each ticket pays for
   every station of the line again, so do not split work that one builder can
@@ -155,8 +160,11 @@ PASS and BLOCK work as in step 5.
 
 ## 9. Owner approval of the feature plan
 Show the owner, in plain words: what the feature does, each feature test as
-one sentence, the tickets, and the architect's notes. Ask: "May I file these
-tickets?" Nothing is filed without a yes. On yes:
+one sentence, the tickets, the architect's notes, and each sensitive file with
+what changes in it and what can go wrong. Say that these files will then merge
+without a new question. Ask: "May I file these tickets?" Nothing is filed
+without a yes. A file the owner does not approve comes out of `sensitive_files`,
+and no file goes in later without the owner's yes. On yes:
 1. File each ticket of the plan in order with
    `factory add --feature <F-n> --type feature --title "<title>" --body "Implements FR-1, UC-2. <what done looks like>"`,
    and `--depends <ids>` when it needs another ticket first. The body of the
