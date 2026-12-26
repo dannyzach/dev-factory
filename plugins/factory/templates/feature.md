@@ -2,6 +2,7 @@
 id: F-<n>
 title: <feature name>
 requirements: [FR-1, UC-1]
+sensitive_files: []
 ---
 
 # F-<n>: <feature name>

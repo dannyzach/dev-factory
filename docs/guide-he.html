@@ -178,7 +178,7 @@ dt{font-weight:800}dd{margin:0}
 <div class="card"><div class="who">סקריפט: <code>factory gate</code></div><h3>4. שער</h3><p>בודק: הכול נשמר בקומיט; רק קבצים מהמפרט השתנו; אין שינוי בקובץ מוגן; הקוד בתוך תקציב השורות (עד 5% מעל עובר); נוספו בדיקות; פקודת ההתקנה רצה; הבדיקות עוברות, ולא דולגו יותר בדיקות ממה שמותר (<code>maxSkippedTests</code>). כישלון: בונה חדש, עם רשימת מה שנכשל.</p><p class="ex">ב-F-2 השער לקח כ-2 שניות. כאן נבדקות רק הבדיקות שהשינוי נוגע בהן; כל הבדיקות רצות לפני המיזוג.</p></div>
 <div class="card"><div class="who a">סוכן reviewer + הסקיל /code-review</div><h3>5. סקירת קוד</h3><p>מחפש באגים שהשינוי יצר, וקוד שחוזר על עזר קיים, ומתקן רק אותם, ורק בקבצים שהמפרט מתיר. אחרי התיקון הוא מריץ את הבדיקות עם <code>factory check</code>, ואם הן נכשלות הוא מבטל את התיקון. באג שהיה קיים קודם לא מתוקן כאן, ומגיע לדוח שלך. אחרי תיקון השער רץ שוב.</p><p class="ex">ב-F-2 הסקירה תיקנה 16 באגים חשובים. למשל ב-T-006: תשובה של המודל שהגיעה אחרי סוף הסריקה הלכה לאיבוד.</p></div>
 <div class="card"><div class="who a">שני סוכנים במקביל: evaluator, robustness</div><h3>6. שני בודקים</h3><p><b>בודק המפרט</b> בודק כל תנאי קבלה בעצמו, מראיות שהוא אוסף. <b>בודק העמידות</b> מחפש איך השינוי נשבר בשימוש אמיתי: קלט רע, שגיאה משירות חיצוני, ניסיון חוזר, קריסה באמצע. אף אחד מהם לא משנה קבצים. FAIL אחד: בונה חדש. שני סבבים נכשלו: אליך.</p><p class="ex">ב-T-008 בודק העמידות מצא שהכלי Monitor עוקף את ההגנה במשימה בענן.</p></div>
-<div class="card"><div class="who">סקריפט + סוכן approver</div><h3>7. אישור</h3><p>קודם הסקריפט (<code>escalation-check</code>) בודק את הכללים הקשיחים. אם אחד מהם מתקיים, הכרטיס אליך, ואף סוכן לא יכול לשנות את זה. אחרת סוכן מחליט: מיזוג או אליך.</p><p class="ex">T-009 (רק קובץ בדיקות) מוזג בלי לשאול. החמישה האחרים הגיעו אליך.</p></div>
+<div class="card"><div class="who">סקריפט + סוכן approver</div><h3>7. אישור</h3><p>קודם הסקריפט (<code>escalation-check</code>) בודק את הכללים הקשיחים. אם אחד מהם מתקיים, הכרטיס אליך, ואף סוכן לא יכול לשנות את זה. אחרת סוכן מחליט: מיזוג או אליך. אם השתנה אפיון המערכת, הוא בודק שלכל שורה יש מקור בכרטיס, בתוכנית או בהחלטה שלך.</p><p class="ex">T-009 (רק קובץ בדיקות) מוזג בלי לשאול. החמישה האחרים הגיעו אליך.</p></div>
 <div class="card"><div class="who">סקריפט: <code>factory merge</code></div><h3>8. מיזוג</h3><p>מכניס לענף את ה-main העדכני, מריץ את כל הבדיקות פעם אחת, דוחף, פותח PR, מחכה ל-CI אם הפרויקט דורש, וממזג. אחד בכל פעם. התנגשות בקוד או בדיקה שנכשלה: חזרה לבנייה. התנגשות רק במסמכים: סוכן מאחד את הטקסטים, הסקריפט מוודא ששום קובץ אחר לא השתנה, הבדיקות רצות, והכרטיס מתמזג בלי בנייה נוספת.</p><p class="ex">ב-F-2 הכרטיסים מוזגו כ-PR ‏#21, #26, #31, #36, #38 ו-#43.</p></div>
 <div class="card"><div class="who a">סוכן: architect, וסקריפט</div><h3>9. סגירה</h3><p>כל 3 כרטיסים ממוזגים, הארכיטקט סוקר את כל המערכת, וכל ממצא חוסם הופך לכרטיס ניקוי. אחר כך נספרים הטוקנים, הרשומות נשלחות ל-main, ואתה מקבל דוח.</p><p class="ex">הסקירה בסוף F-2 מצאה שתוכנית F-2 לא עודכנה אחרי ההחלטות שלך. זה הפך לכרטיס T-010.</p></div>
 </div>
@@ -193,12 +193,10 @@ dt{font-weight:800}dd{margin:0}
 <h3>הכללים הקשיחים (הסקריפט)</h3>
 <ul>
 <li><code>merge.auto</code> הוא <code>false</code>: כל כרטיס אליך.</li>
-<li>שינוי בנתיב מ-<code>alwaysEscalate</code>, למשל <code>.claude/</code>, <code>SETUP.md</code>, <code>.gitignore</code>.</li>
-<li>שינוי באפיון המערכת (<code>systemSpec</code>).</li>
-<li>שינוי בקובץ משותף מ-<code>protected</code>.</li>
+<li>שינוי בנתיב מ-<code>alwaysEscalate</code>, למשל <code>SETUP.md</code>, או בקובץ משותף מ-<code>protected</code>. קובץ שאישרת מראש בתוכנית הפיצ'ר (<code>sensitive_files</code>) לא עוצר.</li>
+<li>שינוי בהגדרות הפקטורי עצמו, כמו <code>.claude/</code> ו-<code>factory/config.json</code>. אותן אי אפשר לאשר מראש.</li>
 <li>מחיקה של קובץ שהמפרט לא מזכיר.</li>
 <li>מיגרציה של מסד נתונים שעורכת קובץ קיים או מוחקת.</li>
-<li>יותר מ-<code>maxDiffLines</code> שורות קוד (400). בדיקות לא נספרות.</li>
 </ul>
 </div>
 <div class="card">
@@ -208,7 +206,7 @@ dt{font-weight:800}dd{margin:0}
 <li>הארכיטקט חסם פעמיים.</li>
 <li>השער או הבודקים נכשלו <code>maxRounds</code> פעמים (2).</li>
 <li>התנגשות במיזוג, בלי סבבים שנשארו.</li>
-<li>הסוכן approver החליט שעדיף שתראה.</li>
+<li>הסוכן approver החליט שעדיף שתראה, למשל כי שורה באפיון המערכת השתנתה בלי מקור.</li>
 </ul>
 <p class="ex">ב-F-2: T-005 בגלל <code>.gitignore</code> ו-864 שורות; T-006 שאלה (איפה הדף כותב); T-007 שני כישלונות; T-008 חור בהחלטה D-029; ועוד אישורים בגלל <code>.claude/</code> ואפיון המערכת.</p>
 </div>
@@ -264,7 +262,7 @@ dt{font-weight:800}dd{margin:0}
 <tr><td><code>factory/decisions.md</code></td><td>החלטות ממוספרות. החלטה מחייבת עד שהחלטה מאוחרת מחליפה אותה.</td><td>58 החלטות. D-046 מחליפה את D-029.</td></tr>
 <tr><td><code>factory/kaizen.md</code></td><td>רשימת שיפורים לפקטורי עצמו, ממה שנדחה או נכשל.</td><td>—</td></tr>
 <tr><td><code>factory/evidence/</code></td><td>ראיות של הבודקים, למשל צילומי מסך. לא נשמר ב-git.</td><td>ריק: ל-meeting-bot אין מסך.</td></tr>
-<tr><td><code>docs/system-spec.md</code></td><td>אפיון המערכת ורשימת הפיצ'רים. רק אתה מאשר שינוי בו.</td><td>T-007 הוריד ממנו את הביטולים (D-040).</td></tr>
+<tr><td><code>docs/system-spec.md</code></td><td>אפיון המערכת ורשימת הפיצ'רים. כרטיס משנה בו רק מה שיש לו מקור בכרטיס, בתוכנית או בהחלטה שלך.</td><td>T-007 הוריד ממנו את הביטולים (D-040).</td></tr>
 <tr><td><code>docs/modules.md</code></td><td>רשימת המודולים והעזרים המשותפים, כדי שאף סוכן לא יכתוב משהו פעמיים.</td><td>מתעדכן בכל כרטיס.</td></tr>
 <tr><td><code>.claude/worktrees/</code></td><td>תיקיות העבודה של הבונים. לא נשמר ב-git.</td><td><code>agent-a6e76f12448a8f0a0</code></td></tr>
 </tbody>
@@ -291,12 +289,12 @@ dt{font-weight:800}dd{margin:0}
 <tr><td><code>editChecks</code></td><td>בדיקה מהירה שרצה אחרי כל עריכה של קובץ, לפי סוג.</td><td><code>*.py</code>: py_compile</td></tr>
 <tr><td><code>testPaths</code></td><td>איפה נמצאות הבדיקות. לא נספרות בתקציב ובגודל.</td><td><code>tests/**</code>, <code>**/test_*.py</code></td></tr>
 <tr><td><code>protected</code></td><td>קבצים משותפים. שינוי רק אם המפרט אומר, ולא שני כרטיסים בבת אחת.</td><td><code>meetbot/config.py</code></td></tr>
-<tr><td><code>escalateProtected</code></td><td>האם שינוי בקובץ מוגן תמיד מגיע אליך.</td><td><code>true</code></td></tr>
-<tr><td><code>alwaysEscalate</code></td><td>נתיבים שכל שינוי בהם מגיע אליך.</td><td>9 נתיבים, כמו <code>.claude/</code> ו-<code>SETUP.md</code></td></tr>
+<tr><td><code>escalateProtected</code></td><td>האם שינוי בקובץ מוגן מגיע אליך, אם לא אישרת אותו בתוכנית הפיצ'ר.</td><td><code>true</code></td></tr>
+<tr><td><code>alwaysEscalate</code></td><td>נתיבים ששינוי בהם מגיע אליך, אם לא אישרת אותם בתוכנית הפיצ'ר.</td><td>9 נתיבים, כמו <code>.claude/</code> ו-<code>SETUP.md</code></td></tr>
 <tr><td><code>flowDocs</code></td><td>מסמכים שבונה מותר לו לעדכן גם אם הם לא במפרט.</td><td><code>docs/modules.md</code></td></tr>
 <tr><td><code>systemSpec</code></td><td>הנתיב של אפיון המערכת.</td><td><code>docs/system-spec.md</code></td></tr>
 <tr><td><code>ignore</code></td><td>קבצים שהשער לא סופר.</td><td>מטמונים של Python ו-Node</td></tr>
-<tr><td><code>maxDiffLines</code></td><td>שינוי עם יותר שורות קוד מגיע אליך. בדיקות לא נספרות.</td><td>400</td></tr>
+<tr><td><code>maxDiffLines</code></td><td>שינוי עם יותר שורות קוד מסומן בדוח כגדול, ולא עוצר. בדיקות לא נספרות.</td><td>400</td></tr>
 <tr><td><code>maxSkippedTests</code></td><td>כמה בדיקות מותר שידולגו. בדיקה שמדלגת לא מוכיחה כלום.</td><td>0</td></tr>
 <tr><td><code>merge.auto</code></td><td>האם כרטיס שעבר הכול ממוזג בלי לשאול אותך.</td><td><code>true</code></td></tr>
 <tr><td><code>merge.ci</code></td><td><code>required</code>: מחכים ל-CI של GitHub. <code>none</code>: הבדיקות של הפס הן היחידות.</td><td><code>none</code></td></tr>
@@ -392,6 +390,7 @@ dt{font-weight:800}dd{margin:0}
 <tr><td>#29</td><td>פקודה חדשה, <code>/factory:bugfix</code>: מנתחת תקלה, מציעה פתרון שנבדק על נתונים אמיתיים, ופותחת כרטיס.</td></tr>
 <tr><td>#30</td><td>כרטיסים שחולקים רק מסמכים נבנים במקביל. התנגשות רק במסמכים לא מחזירה את הכרטיס לבנייה.</td></tr>
 <tr><td>#31</td><td>סוכנים בונים רק מה שביקשת. ליד כל תנאי במפרט כתוב מי ביקש אותו, הארכיטקט מוריד תוספות, וכללים של סוכנים כבר לא נרשמים כהחלטות.</td></tr>
+<tr><td>#32</td><td>פחות עצירות: שינוי באפיון עם מקור, שינוי גדול, וקובץ רגיש שאישרת בתוכנית הפיצ'ר כבר לא עוצרים כרטיס.</td></tr>
 <tr><td>#33</td><td>הבדיקה לא רצה שוב על קוד שכבר עבר אותה, והבדיקה בסוף הבנייה עובדת גם כשהפקטורי רץ בתיקיית עבודה של סשן.</td></tr>
 </tbody>
 </table>

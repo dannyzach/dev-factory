@@ -181,7 +181,8 @@ after a build. For each ticket that passed, run in one call:
 `factory lines <id> <worktree> && factory escalation-check <id> <branch> --park`.
 - `mustEscalate` is true: these rules are not yours or an agent's to override.
   The command recorded the escalation and parked the ticket.
-- Otherwise launch a `factory:approver` with the ticket id and the branch.
+- Otherwise launch a `factory:approver` with the ticket id, the branch and the
+  `notes`, word for word.
   Record: `factory log <id> approve '{"decision":"MERGE|ESCALATE","reason":"<reason>","agent":"<agentId>"}'`
   - ESCALATE: `factory set <id> needs-human "<reason>"`.
   - MERGE: `factory set <id> approved`.
@@ -238,7 +239,7 @@ will do. Use this shape:
 
 ```
 Feature <F-n> <title>: done, all feature tests pass | not done: <n> of <m> tickets merged   (feature runs only)
-Merged (<n>): <id> <title>, ...
+Merged (<n>): <id> <title>, ...   (after a title, in brackets, each of its `notes` in plain words: "big change, 720 lines")
 Waiting for you (<n>):
   <id> <title>
     Why it stopped: <one plain sentence>
