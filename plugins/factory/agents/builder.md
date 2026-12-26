@@ -28,10 +28,10 @@ may change your code before they grade it.
 6. Delete what "Code to delete" names, in the same change.
 7. Add or extend a test for each criterion checked by a test. For a defect,
    write the failing test first.
-8. Run `commands.check` and `commands.e2e`. Correct failures. A skipped test
-   is a failure: make it run. If `commands.check` has `{tests}`, put in its place the test files this
-   change touches: the ones it changed or added, and the ones that name a
-   code file it changed. Do not run `commands.full`: the merge runs it once.
+8. While you work, run only the test files of what you change. Do not run the
+   whole `commands.check` or `commands.full`: a script runs the check when you
+   finish, and sends you what fails. Run `commands.e2e` one time at the end.
+   Correct failures. A skipped test is a failure: make it run.
 9. Commit all the work with the message `<id>: <title>`.
 10. End with this report and nothing after it:
 
@@ -40,7 +40,7 @@ TICKET: <id>
 WORKTREE: <absolute path of your worktree>
 BRANCH: <branch name>
 CHANGED: <files you changed, comma separated>
-TESTS: <what you added> | check: pass/fail | e2e: pass/fail
+TESTS: <what you added> | e2e: pass/fail
 NOTES: <what the graders should know, or "none">
 ```
 
