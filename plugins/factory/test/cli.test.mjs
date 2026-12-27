@@ -436,6 +436,60 @@ test("close does not merge when the branch holds product code", () => {
   assert.equal(git(sb.bare, "show", "main:src/app.txt"), "one\ntwo\nthree");
 });
 
+test("merge-docs merges approved documents without the gh tool, and does not wait for CI", async () => {
+  for (const sessionBranch of [true, false]) {
+    const sb = sandbox({ systemSpec: "System-Spec.md", protected: ["System-Spec.md"], merge: { ci: "required", ciTimeoutMinutes: 0.001 } }, sessionBranch);
+    const documents = ["System-Spec.md", "docs/decisions.md", "docs/spec/screen.html", "CLAUDE.md", "factory/decisions.md"];
+    for (const path of documents) write(sb.work, path, "approved\n");
+    git(sb.work, "add", "-A");
+    git(sb.work, "commit", "--quiet", "-m", "design");
+    moveMain(sb, { "src/late.txt": "late\n" });
+    await withFakeApi(sb, async (extra) => {
+      const r = cli(sb, ["merge-docs", "design: bank proposals"], extra);
+      assert.equal(r.code, 0, r.out);
+      assert.equal(r.json.result, "merged");
+      for (const path of documents) assert.equal(git(sb.bare, "show", `main:${path}`), "approved");
+      assert.equal(JSON.parse(readFileSync(join(sb.dir, "gh-state.json"), "utf8")).pulls[0].title, "design: bank proposals");
+      assert.equal(cli(sb, ["merge-docs", "again"], extra).json.result, "nothing-to-send");
+    });
+  }
+});
+
+test("merge-docs refuses product code, a skill and uncommitted work, and pushes nothing", () => {
+  for (const path of ["src/app.txt", "skills/daily/SKILL.md", ".claude/settings.json"]) {
+    const sb = sandbox();
+    write(sb.work, "docs/plan.md", "plan\n");
+    write(sb.work, path, "changed\n");
+    const dirty = cli(sb, ["merge-docs", "plan"]);
+    assert.equal(dirty.code, 1);
+    assert.match(dirty.out, /uncommitted/);
+    git(sb.work, "add", "-A");
+    git(sb.work, "commit", "--quiet", "-m", "mixed");
+    const r = cli(sb, ["merge-docs", "plan"]);
+    assert.equal(r.code, 5, r.out);
+    assert.equal(r.json.result, "not-only-documents");
+    assert.ok(r.json.detail.includes(path));
+    assert.equal(git(sb.bare, "branch", "--list", "session"), "");
+  }
+});
+
+test("merge-docs names the documents that conflict, and merges after they are joined", () => {
+  const sb = sandbox();
+  write(sb.work, "docs/plan.md", "ours\n");
+  git(sb.work, "add", "-A");
+  git(sb.work, "commit", "--quiet", "-m", "plan");
+  moveMain(sb, { "docs/plan.md": "theirs\n" });
+  const r = cli(sb, ["merge-docs", "plan"]);
+  assert.equal(r.code, 3, r.out);
+  assert.deepEqual(r.json.files, ["docs/plan.md"]);
+  assert.equal(git(sb.work, "status", "--porcelain"), "", "the checkout is left clean");
+  spawnSync("git", ["merge", "--quiet", "origin/main"], { cwd: sb.work });
+  write(sb.work, "docs/plan.md", "theirs\nours\n");
+  git(sb.work, "commit", "--quiet", "-am", "join");
+  assert.equal(cli(sb, ["merge-docs", "plan"]).code, 0);
+  assert.equal(git(sb.bare, "show", "main:docs/plan.md"), "theirs\nours");
+});
+
 test("preflight brings in the default branch and reports problems", () => {
   const sb = sandbox();
   moveMain(sb, { "src/late.txt": "late\n" });
@@ -687,7 +741,7 @@ test("help lists every command, the last ones too", () => {
   const sb = sandbox();
   const r = cli(sb, []);
   assert.equal(r.code, 0);
-  for (const command of ["doctor", "close", "commit-ledger", "report", "hook edit"]) assert.match(r.out, new RegExp(command));
+  for (const command of ["doctor", "merge-docs", "close", "commit-ledger", "report", "hook edit"]) assert.match(r.out, new RegExp(command));
   assert.doesNotMatch(r.out, /^import /m);
 });
 

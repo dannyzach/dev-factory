@@ -52,8 +52,9 @@ Ask which numbers to do.
 
 ## 4. Make the approved changes
 - Changes to `factory/config.json`, `CLAUDE.md`, `docs/`: make the edit,
-  commit it on a branch, push, and open a pull request. Tell the owner to
-  merge it. These files always go to the owner.
+  commit it on a branch, and run `factory merge-docs "factory: <what changed>"`.
+  The owner's choice of the numbers is the approval: do not ask again, and run
+  no tests for it. Exit 3: join the `files` that conflict and run it again.
 - Changes to the plugin (agents, skills, the CLI): the plugin is shared by
   all the owner's projects. Write the exact change as a line in
   `factory/kaizen.md` under "Open", marked `[plugin]`, and tell the owner to
