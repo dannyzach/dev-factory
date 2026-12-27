@@ -107,18 +107,28 @@ feature split and the copies.`
 Show the owner the requirements and features that are new or changed, and
 the architect's notes. For the owner's spec: the list of what you read and
 copied, the features with their sections, and each open question. Ask: "May
-I record this design?" Nothing is committed without a yes. On yes:
+I record and merge this design?" Nothing is committed without a yes. That one
+yes is for the merge too: do not ask again. On yes:
 1. Change `planned` to `approved` for the rows the owner approved.
 2. Commit the system spec (with `docs/spec/` for the owner's spec, and
    `factory/config.json` if it changed) on a
-   branch `design/<short-name>`, push it, and give the owner the link to open
-   a pull request. The owner merges it. Later, a ticket may
+   branch `design/<short-name>`. Later, a ticket may
    change it only where the ticket, the plan or an owner decision says so: the
    approver checks each line.
 3. Record the main choices with `factory decide "Design: <choice>"`.
+4. Merge it with `factory merge-docs "design: <short-name>"` (see "The merge").
 
 No ticket is filed at this level. Report: the path, the architect's verdict,
-the branch link, and the next step: `/factory:design <first feature id>`.
+the pull request that was merged, and the next step: `/factory:design <first feature id>`.
+
+## The merge
+`factory merge-docs` opens the pull request and merges it, with the login that
+git already has. It needs no `gh` tool, no browser and nothing from the owner.
+Run no tests for documents, and do not wait for CI.
+- exit 0: merged.
+- exit 3: `files` conflict. Run `git merge origin/<default branch>`, join the
+  texts so that nothing of either side is lost, commit, and run it again.
+- exit 5: tell the owner the `detail` in one plain sentence.
 
 ## Feature level
 
@@ -170,8 +180,9 @@ and no file goes in later without the owner's yes. On yes:
    and `--depends <ids>` when it needs another ticket first. The body of the
    last ticket lists every feature test, word for word.
 2. Write the ticket ids into the plan's ticket table.
-3. Run `factory commit-ledger "factory: plan and tickets for <F-n>"` and `factory close`.
-4. Record the main choices with `factory decide "<F-n>: <choice>"`.
+3. Record the main choices with `factory decide "<F-n>: <choice>"`.
+4. Commit any other document you changed, then run
+   `factory merge-docs "factory: plan and tickets for <F-n>"` (see "The merge").
 
 The spec writer copies the requirement ids into each spec's `requirements:`
 list, and `factory spec-check` refuses an id that is not in the system spec.

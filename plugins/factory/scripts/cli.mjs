@@ -29,6 +29,7 @@
 //   lines <id> <worktree>           lines added and removed by each step (build, code review) and round (JSON)
 //   escalation-check <id> <branch> [--park]  hard rules the approver must respect (JSON); --park sends a hit to the owner
 //   merge <id> <branch>             the merge queue: push, pull request, CI, merge
+//   merge-docs <title>              merge the documents of this branch, which the owner approved: no tests, no wait for CI
 //   close                           send the ledger (factory/) to the default branch
 //   commit-ledger [message]         commit changes under factory/
 //   report [--json]                 yield, rework and escalation numbers
@@ -1123,8 +1124,8 @@ function waitForCi(slug, sha, cfg) {
 }
 
 // Opens (or finds) the pull request for a pushed branch, waits for CI when the
-// project requires it, and merges with a merge commit.
-function pullRequestAndMerge(remoteBranch, sha, title, body) {
+// project requires it (not for documents), and merges with a merge commit.
+function pullRequestAndMerge(remoteBranch, sha, title, body, ci = true) {
   const cfg = config();
   const slug = repoSlug();
   const owner = slug.split("/")[0];
@@ -1134,9 +1135,9 @@ function pullRequestAndMerge(remoteBranch, sha, title, body) {
     pr = created.json?.number;
     if (!pr) return { result: "blocked", detail: `cannot open the pull request: ${created.out.split("\n").slice(0, 3).join(" ")}` };
   }
-  if (cfg.merge.ci === "required") {
-    const ci = waitForCi(slug, sha, cfg);
-    if (!ci.ok) return { result: ci.detail.startsWith("CI failed") ? "checks-failed" : "blocked", detail: ci.detail, pr };
+  if (ci && cfg.merge.ci === "required") {
+    const done = waitForCi(slug, sha, cfg);
+    if (!done.ok) return { result: done.detail.startsWith("CI failed") ? "checks-failed" : "blocked", detail: done.detail, pr };
   }
   let last = "";
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -1268,28 +1269,65 @@ function merge(id, branch) {
 function close() {
   const cfg = config();
   commitLedger("factory: update ledger");
-  const ref = fetchDefault();
-  const ahead = git(["diff", "--name-only", `${ref}...HEAD`]).out.split("\n").filter(Boolean);
+  const ahead = aheadOf(fetchDefault());
   if (!ahead.length) return console.log(JSON.stringify({ result: "nothing-to-send" }));
   const foreign = ahead.filter((p) => !p.startsWith("factory/"));
-  const current = git(["branch", "--show-current"]).out;
-  const remoteBranch = current === cfg.defaultBranch ? `${cfg.merge.branchPrefix}ledger-${Date.now()}` : current;
-  const push = git(["push", "origin", `HEAD:refs/heads/${remoteBranch}`], true);
-  if (!push.ok) {
-    console.log(JSON.stringify({ result: "blocked", detail: `cannot push ${remoteBranch}: ${push.out.split("\n").slice(-3).join(" ")}` }));
-    process.exit(5);
-  }
+  const remoteBranch = pushCurrent(cfg);
   if (foreign.length) {
     console.log(JSON.stringify({ result: "pushed-not-merged", branch: remoteBranch, detail: `the branch also changes files outside factory/: ${foreign.slice(0, 10).join(", ")}` }));
     process.exit(5);
   }
-  const outcome = pullRequestAndMerge(remoteBranch, git(["rev-parse", "HEAD"]).out.trim(), "factory: ledger", "Tickets, specs and run records from the factory line. No product code.");
+  mergeCurrent(cfg, remoteBranch, "factory: ledger", "Tickets, specs and run records from the factory line. No product code.");
+}
+
+// Merges the documents of the current branch: a design, a plan, project rules.
+// It is called after the owner said yes, so it may change protected documents.
+// Exit codes: 0 merged, 3 conflict, 5 other files are in it or GitHub refused.
+function mergeDocs(title) {
+  if (!title) fail("usage: factory merge-docs <title>");
+  const cfg = config();
+  const dirty = dirtyOutsideFactory();
+  if (dirty.length) fail(`uncommitted changes: ${dirty.join(", ")}. Commit what belongs to this merge first.`);
+  commitLedger(title);
+  const stop = (outcome, code) => {
+    console.log(JSON.stringify(outcome));
+    process.exit(code);
+  };
+  const ref = fetchDefault();
+  const ahead = aheadOf(ref);
+  if (!ahead.length) return stop({ result: "nothing-to-send" }, 0);
+  const allowed = (p) => /^(factory|docs)\/|^[^/]+\.md$|(^|\/)(CLAUDE|AGENTS)\.md$/.test(p) || p === cfg.systemSpec || isDocument(p, cfg);
+  const foreign = ahead.filter((p) => !allowed(p));
+  if (foreign.length) stop({ result: "not-only-documents", detail: `nothing was sent; these are not documents: ${foreign.slice(0, 10).join(", ")}` }, 5);
+  const joined = git(["merge", "--no-edit", ref], true);
+  if (!joined.ok) {
+    const files = git(["diff", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
+    git(["merge", "--abort"], true);
+    stop({ result: "conflict", files, detail: `conflict with the latest ${cfg.defaultBranch}: ${joined.out.split("\n").slice(-3).join(" ")}` }, 3);
+  }
+  mergeCurrent(cfg, pushCurrent(cfg), title, "Documents that the owner approved. No product code.");
+}
+
+const aheadOf = (ref) => git(["diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`]).out.split("\0").filter(Boolean);
+
+function pushCurrent(cfg) {
+  const current = git(["branch", "--show-current"]).out.trim();
+  const remoteBranch = current && current !== cfg.defaultBranch ? current : `${cfg.merge.branchPrefix}ledger-${Date.now()}`;
+  const push = git(["push", "origin", `HEAD:refs/heads/${remoteBranch}`], true);
+  if (push.ok) return remoteBranch;
+  console.log(JSON.stringify({ result: "blocked", detail: `cannot push ${remoteBranch}: ${push.out.split("\n").slice(-3).join(" ")}` }));
+  process.exit(5);
+}
+
+// Only documents and ledger files come here, so there is no wait for CI.
+function mergeCurrent(cfg, remoteBranch, title, body) {
+  const outcome = pullRequestAndMerge(remoteBranch, git(["rev-parse", "HEAD"]).out.trim(), title, body, false);
   if (outcome.result === "merged") {
-    if (current === cfg.defaultBranch) gh("DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`);
+    if (remoteBranch.startsWith(`${cfg.merge.branchPrefix}ledger-`)) gh("DELETE", `repos/${repoSlug()}/git/refs/heads/${remoteBranch}`);
     syncLine();
   }
   console.log(JSON.stringify({ ...outcome, branch: remoteBranch }));
-  process.exit(outcome.result === "merged" ? 0 : 5);
+  process.exit(outcome.result === "merged" ? 0 : outcome.result === "conflict" ? 3 : 5);
 }
 
 // ---------- commands: the report ----------
@@ -1467,6 +1505,9 @@ switch (command) {
     break;
   case "merge":
     merge(rest[0], rest[1]);
+    break;
+  case "merge-docs":
+    mergeDocs(rest.join(" "));
     break;
   case "close":
     close();

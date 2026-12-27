@@ -74,7 +74,7 @@ finds the project's commands, asks what must always go to you, and writes
 
 | Command | What it does |
 |---|---|
-| `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n) and its list of features (F-n) in build order, or change it. The architect reviews it, you approve it. No tickets yet |
+| `/factory:design [change]` | Write the system specification (what the system does, with ids FR-n, NFR-n, UC-n) and its list of features (F-n) in build order, or change it. The architect reviews it, you approve it, and the session merges it itself (`factory merge-docs`: documents only, no tests, no wait for CI). No tickets yet |
 | `/factory:design <your spec files or links>` | Use your own specification as it is: copy it word for word into `docs/spec/` and only split it into features (F-n). Contradictions become questions to you, never decisions. The architect checks the copies and the split, you approve it |
 | `/factory:design F-n` | Plan one feature when it is next: its design, the feature tests that say when it is done, and two to four tickets. The architect reviews the plan, you approve it, then it files the tickets. The last ticket writes the feature tests |
 | `/factory:add <title> [details]` | File a ticket. An agent can file one too, with steps, actual and expected; if it is not a defect, it waits for the owner's yes |
