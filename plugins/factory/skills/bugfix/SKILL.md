@@ -1,6 +1,6 @@
 ---
 description: Analyses one bug and files a ticket with the proven root cause and a tested solution. Asks why five times, finds the root cause, proposes a solution, checks it on a sample of live data, then files the ticket for /factory:run. Builds nothing. Only when the owner asks for it.
-argument-hint: "<what goes wrong | ticket-id>"
+argument-hint: "<what goes wrong | ticket-id | L-n>"
 allowed-tools: Bash(node *), Bash(git *)
 ---
 
@@ -16,8 +16,9 @@ The result is a ticket. Do not change the project's code, do not write a
 spec and do not start a run. Try things out in a copy, in a temporary
 folder. Talk to the owner in the owner's language, in plain words.
 
-With a ticket id, run `factory show <id>` first: that is the bug. If it has
-a build, or is merged or rejected, say so and stop.
+With a ticket id or a record of `/factory:later` (`L-1`), run `factory show
+<id>` first: that is the bug. If a ticket has a build, or is merged or
+rejected, or a record is closed, say so and stop.
 
 ## 1. Five whys
 First see the bug happen, with real values: the command, the input, the
@@ -82,6 +83,8 @@ tell the owner in one line. No secrets and no personal details that the fix does
 
 - **New bug:** `factory add --type defect --source owner --title "<what goes
   wrong>" --body-file <file>`.
+- **A record `L-n` was given:** the same command with `--from <L-n>`. The
+  ticket gets its own number, and the record closes.
 - **A ticket id was given:** add the body to the end of
   `factory/tickets/<id>.md`, and leave the lines above it as they are. If
   its status is not `ready`, run `factory set <id> ready`.

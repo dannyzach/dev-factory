@@ -741,7 +741,7 @@ test("help lists every command, the last ones too", () => {
   const sb = sandbox();
   const r = cli(sb, []);
   assert.equal(r.code, 0);
-  for (const command of ["doctor", "merge-docs", "close", "commit-ledger", "report", "hook edit"]) assert.match(r.out, new RegExp(command));
+  for (const command of ["doctor", "later", "merge-docs", "close", "commit-ledger", "report", "hook edit"]) assert.match(r.out, new RegExp(command));
   assert.doesNotMatch(r.out, /^import /m);
 });
 
@@ -1022,4 +1022,49 @@ test("merge: a conflict in a document and in code, or a deleted document, is exi
   git(other, "-c", "user.name=o", "-c", "user.email=o@example.com", "commit", "--quiet", "-m", "delete");
   git(other, "push", "--quiet", "origin", "main");
   assert.equal(cli(sb2, ["merge", gone.id, gone.branch]).code, 3);
+});
+
+// ---------- records of the owner: later ----------
+
+test("later records a problem that no run can take, and the board shows it", () => {
+  const sb = sandbox();
+  const id = cli(sb, ["later", "--title", "A meeting date has no hour", "--body", "sometimes, on the project page"]).out.trim();
+  assert.equal(id, "L-001");
+  assert.equal(cli(sb, ["later", "--title", "Print button"]).out.trim(), "L-002");
+  assert.deepEqual(cli(sb, ["next", "9"]).json, []);
+  assert.match(cli(sb, ["board"]).out, /LATER \(2\)\n  L-001  A meeting date has no hour\n  L-002  Print button/);
+  assert.match(cli(sb, ["show", id]).out, /sometimes, on the project page/);
+  for (const args of [["next", id], ["set", id, "ready"], ["set", id, "building"], ["answer", id, "yes"], ["spec-check", id], ["merge", id, "x"]]) {
+    const r = cli(sb, args);
+    assert.equal(r.code, 1, args.join(" "));
+    assert.match(r.out, /only a record.*factory:add L-001.*factory:bugfix L-001/, args.join(" "));
+  }
+  cli(sb, ["close"]);
+  assert.match(git(sb.bare, "show", "main:factory/later/L-001.md"), /status: later/);
+});
+
+test("a record becomes a ticket one time, and the two name each other", () => {
+  const sb = sandbox();
+  cli(sb, ["later", "--title", "A meeting date has no hour", "--body", "sometimes, on the project page"]);
+  cli(sb, ["later", "--title", "Print button"]);
+  assert.equal(cli(sb, ["add", "--from", "L-001"]).out.trim(), "T-001");
+  const ticket = cli(sb, ["show", "T-001"]).out;
+  assert.match(ticket, /title: A meeting date has no hour\nstatus: ready/);
+  assert.match(ticket, /## Request\n\nA meeting date has no hour\n\n## Recorded as L-001[\s\S]*sometimes, on the project page/);
+  assert.match(cli(sb, ["add", "--from", "L-001"]).out, /L-001 is closed: T-001/);
+  // After an analysis: a new title and body, and the owner's words stay.
+  assert.equal(cli(sb, ["add", "--from", "L-002", "--title", "No way to print", "--body", "## Root cause\nno button"]).out.trim(), "T-002");
+  assert.match(cli(sb, ["show", "T-002"]).out, /title: No way to print[\s\S]*## Root cause[\s\S]*L-002[\s\S]*Print button/);
+  assert.match(cli(sb, ["add", "--from", "L-009"]).out, /unknown record L-009/);
+  assert.match(cli(sb, ["board"]).out, /LATER, CLOSED \(2\)\n  L-001 -> T-001  A meeting date has no hour/);
+  assert.equal(cli(sb, ["later", "--title", "Next"]).out.trim(), "L-003", "a closed record keeps its number");
+});
+
+test("a record can be rejected with a reason", () => {
+  const sb = sandbox();
+  cli(sb, ["later", "--title", "Print button"]);
+  assert.equal(cli(sb, ["set", "L-001", "rejected", "nobody prints"]).code, 0);
+  assert.match(cli(sb, ["show", "L-001"]).out, /status: rejected[\s\S]*nobody prints/);
+  assert.match(cli(sb, ["board"]).out, /LATER, CLOSED \(1\)\n  L-001 -> rejected  Print button/);
+  assert.match(cli(sb, ["add", "--from", "L-001"]).out, /L-001 is closed: rejected/);
 });

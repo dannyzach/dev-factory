@@ -1,6 +1,6 @@
 ---
 description: Files a new factory ticket. The owner types it, or an agent files a real problem it found, with evidence.
-argument-hint: "<title> [details]"
+argument-hint: "<title> [details] | L-n"
 allowed-tools: Bash(node *)
 ---
 
@@ -18,6 +18,13 @@ repository root. Useful options: `--type feature|defect|cleanup`,
 those merged), `--feature F-1` (the ticket belongs to that feature's plan in
 `factory/features/`). Then run `factory commit-ledger "factory: add <id>"` and
 `factory close`, and print the new id.
+
+With a record of `/factory:later` (`L-1`): read it with `factory show <L-n>`,
+then run the same command with `--from <L-n>`. The ticket gets its own number
+and keeps the owner's words, and the record closes. Print both numbers. The
+rules below hold for it too: give it a sharper `--title` and a `--body` that
+says what done looks like. If the cause of a problem is not known, propose
+`/factory:bugfix <L-n>` first.
 
 A ticket the line can finish is small, describes behaviour that a person can
 see, and says what done looks like. If the request is vague ("improve

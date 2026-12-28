@@ -52,6 +52,8 @@ opens their pull requests, and merges them when the rules below allow it.
 A feature id (`F-1`) runs that feature's tickets until none is left to
 start. A number N runs at most N tickets. A ticket id runs that ticket. `all`
 runs until no ticket is ready. Nothing means `maxParallel` tickets.
+An `L-n` is only a record: build nothing, and tell the owner to choose
+`/factory:add <L-n>` or `/factory:bugfix <L-n>` first.
 
 ### 1. Preflight
 Run `factory preflight`. If it fails, print the problems in plain words and
