@@ -10,12 +10,14 @@
 // Commands
 //   doctor                          what this machine has and what is missing; changes nothing
 //   preflight                       check that the line can run; bring in the latest default branch
-//   board                           show every ticket grouped by status
+//   board                           show every ticket grouped by status, and every record of `later`
 //   next [n | F-n]                  JSON list of up to n tickets ready to start, or of one feature's tickets
 //   feature <F-n>                   a feature's plan title, its tickets, and whether it is done (JSON)
 //   show <id>                       print a ticket, its spec, and its run record
 //   set <id> <status> [note]        move a ticket to a new status
-//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>] [--priority <n>] [--depends <ids>] [--feature <F-n>]
+//   add --title <t> [--body <b>] [--body-file <f>] [--source <s>] [--type <t>] [--priority <n>] [--depends <ids>] [--feature <F-n>] [--from <L-n>]
+//                                   --from: make the ticket from a record of `later`, and close that record
+//   later --title <t> [--body <b>]  record a problem for later (L-n); no run takes it
 //   log <id> <stage> [json]         append an event to the ticket's run record
 //   decide <text>                   record a numbered decision in factory/decisions.md
 //   answer <id> <text>              the owner's answer to a stopped ticket; it becomes ready again
@@ -169,7 +171,7 @@ function isDocument(path, cfg) {
 
 function paths() {
   const f = join(root(), "factory");
-  return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs"), features: join(f, "features") };
+  return { factory: f, tickets: join(f, "tickets"), specs: join(f, "specs"), runs: join(f, "runs"), features: join(f, "features"), later: join(f, "later") };
 }
 
 function parseTicket(file) {
@@ -213,8 +215,7 @@ function writeTicket(t) {
   writeFileSync(t.file, `${front}${t.body}\n`);
 }
 
-function allTickets() {
-  const dir = paths().tickets;
+function allTickets(dir = paths().tickets) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => f.endsWith(".md"))
@@ -223,9 +224,31 @@ function allTickets() {
 }
 
 function getTicket(id) {
+  notARecord(id);
   const t = allTickets().find((x) => x.id === id);
   if (!t) fail(`unknown ticket ${id}`);
   return t;
+}
+
+// A record of `later` is written like a ticket, in a folder of its own that
+// the line never reads. Its status is `later`, `rejected`, or the id of the
+// ticket it became.
+const isRecord = (id) => /^L-\d+$/.test(id ?? "");
+
+function notARecord(id) {
+  if (isRecord(id)) fail(`${id} is only a record, so nothing is built from it. First make it a ticket: /factory:add ${id} (it is clear what to change) or /factory:bugfix ${id} (find the cause first)`);
+}
+
+function getRecord(id) {
+  const r = allTickets(paths().later).find((x) => x.id === id);
+  if (!r) fail(`unknown record ${id}`);
+  return r;
+}
+
+function closeRecord(r, status, note) {
+  r.status = status;
+  r.body = `${r.body}\n\n${note} (${now().slice(0, 10)})`;
+  writeTicket(r);
 }
 
 // ---------- specs ----------
@@ -265,6 +288,7 @@ function readSpec(mainRoot, id) {
 // With an agent id it also records the spec station, and parks a spec that
 // needs the owner, so the supervisor does it all in one step.
 function specCheck(id, agent) {
+  notARecord(id);
   const spec = readSpec(root(), id);
   const problems = [];
   if (!spec) {
@@ -655,11 +679,17 @@ function board() {
     console.log(`\n${status.toUpperCase()} (${group.length})`);
     for (const t of group) console.log(`  ${t.id}  ${t.feature ? `[${t.feature}] ` : ""}${t.title}`);
   }
+  const records = allTickets(paths().later);
+  const open = records.filter((r) => r.status === "later");
+  const closed = records.filter((r) => r.status !== "later");
+  if (open.length) console.log(`\nLATER (${open.length})\n${open.map((r) => `  ${r.id}  ${r.title}`).join("\n")}`);
+  if (closed.length) console.log(`\nLATER, CLOSED (${closed.length})\n${closed.map((r) => `  ${r.id} -> ${r.status}  ${r.title}`).join("\n")}`);
   console.log("");
 }
 
 // `which` is a number of tickets, or a feature id: then only that feature's tickets.
 function next(which) {
+  notARecord(which);
   const feature = FEATURE_ID.test(which ?? "") ? which : "";
   const n = feature ? config().maxParallel : Number(which ?? config().maxParallel);
   const tickets = allTickets();
@@ -694,6 +724,7 @@ function feature(id) {
 }
 
 function show(id) {
+  if (isRecord(id)) return console.log(readFileSync(getRecord(id).file, "utf8"));
   const t = getTicket(id);
   console.log(readFileSync(t.file, "utf8"));
   const spec = join(paths().specs, `${id}.md`);
@@ -714,6 +745,12 @@ function park(t, note) {
 const lineFile = (cwd, id) => join(sharedDir(cwd), `line-${id}`);
 
 function setStatus(id, status, note) {
+  if (isRecord(id) && status === "rejected") {
+    const r = getRecord(id);
+    if (r.status !== "later") fail(`${id} is closed: ${r.status}`);
+    closeRecord(r, "rejected", `Rejected${note ? `: ${note}` : ""}`);
+    return console.log(`${id}: later -> rejected`);
+  }
   if (!STATUSES.includes(status)) fail(`status must be one of ${STATUSES.join(", ")}`);
   const t = getTicket(id);
   const from = t.status;
@@ -736,11 +773,16 @@ function add(argv) {
       priority: { type: "string", default: "3" },
       depends: { type: "string", default: "" },
       feature: { type: "string", default: "" },
+      from: { type: "string" },
     },
   });
+  const record = values.from ? getRecord(values.from) : undefined;
+  if (record && record.status !== "later") fail(`${record.id} is closed: ${record.status}`);
+  values.title ??= record?.title;
   if (!values.title) fail("add needs --title");
   if (values.feature) featurePlan(values.feature);
-  const body = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
+  const given = values["body-file"] ? readFileSync(values["body-file"], "utf8") : (values.body ?? "");
+  const body = record ? `${given.trim() || values.title}\n\n## Recorded as ${record.id}\n\n${record.title}\n\n${record.body}`.trim() : given;
   // A ticket that an agent files on its own must show the problem, and must
   // not repeat an open ticket: the owner did not read it first.
   if (values.source === "agent") {
@@ -770,7 +812,29 @@ function add(argv) {
     file: join(paths().tickets, `${id}.md`),
   };
   writeTicket(ticket);
+  if (record) closeRecord(record, id, `Became ${id}`);
   if (waits) appendEvent(ticket, "needs-human", { from: "new", to: "needs-human", note: "filed by an agent and not a defect: build it only on the owner's yes" });
+  console.log(id);
+}
+
+// Records a problem that the owner may or may not want to fix one day.
+function later(argv) {
+  const { values } = parseArgs({ args: argv, options: { title: { type: "string" }, body: { type: "string", default: "" } } });
+  if (!values.title) fail("later needs --title");
+  const dir = paths().later;
+  const id = nextId("L", allTickets(dir).map((r) => Number(r.id.replace("L-", ""))).filter(Number.isFinite));
+  mkdirSync(dir, { recursive: true });
+  writeTicket({
+    id,
+    title: values.title.replace(/\n/g, " "),
+    status: "later",
+    type: "record",
+    priority: 5,
+    depends_on: [],
+    source: "owner",
+    body: `${values.body.trim()}\n\nRecorded (${now().slice(0, 10)})`.trim(),
+    file: join(dir, `${id}.md`),
+  });
   console.log(id);
 }
 
@@ -1466,6 +1530,9 @@ switch (command) {
     break;
   case "add":
     add(rest);
+    break;
+  case "later":
+    later(rest);
     break;
   case "log":
     log(rest[0], rest[1], rest[2]);
