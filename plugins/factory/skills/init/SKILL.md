@@ -42,7 +42,8 @@ Read the package files (`package.json`, `pyproject.toml`, `requirements.txt`,
   two minutes. If the full suite is slower, write `{tests}` where the test
   files go (for example `pytest -q {tests}`): the script puts there only the
   test files the change touches. Then set **full** to the whole suite: it
-  runs once, right before each merge.
+  runs once, right before each merge. Let both use all processors (for
+  example `pytest -n auto`): only one test run goes at a time on a computer.
 - **e2e**: integration or browser tests, or `true`.
 - **screenshot**: renders the app to an image at `{out}`, or `true` if there is no UI.
 - **preflight**: a command that proves the outside services the tests need

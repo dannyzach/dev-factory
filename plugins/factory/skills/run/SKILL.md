@@ -114,7 +114,9 @@ From each report, record: `factory log <id> build '{"round":<r>,"branch":"<b>","
 
 Then run the gate yourself: `factory gate <id> <worktree>`. It runs
 `commands.setup` once in a new worktree, then the checks. A check that already
-passed on the same code is not run again. It prints `base`
+passed on the same code is not run again. `gate`, `check` and `merge` can wait
+for the tests or the merge of another session, and say so: run them in the
+background, wait for their end, and do not stop them. The gate prints `base`
 (the commit where the builder's work starts) and one result per check.
 - exit 0: go to step 6. (After step 6: go to step 7.)
 - exit 1, or the report says `IMPOSSIBLE`: this build failed. If the ticket
@@ -144,7 +146,8 @@ Also find code in this diff that repeats a helper in <path>/docs/modules.md
 or another part of the diff, and mark it "duplicate".
 Fix only important and duplicate findings. After the fixes, run
 cd <absolute path of this repo> && node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/cli.mjs" check <path>
-(it fills in the test files). If it passes, commit there
+(it fills in the test files; it can wait for the tests of another session, so
+run it in the background and wait for its end). If it passes, commit there
 with the message "<id>: code-review fixes". If it fails, undo your changes
 (git -C <path> checkout -- . and git -C <path> clean -fd) and say so.
 Reply with one JSON block:
@@ -191,6 +194,7 @@ after a build. For each ticket that passed, run in one call:
 
 ### 9. Merge queue (one at a time)
 Merge approved tickets one by one, never in parallel: `factory merge <id> <branch>`.
+The script also waits for the merge of another session of this project.
 It brings the latest default branch into the ticket branch, runs the full
 suite once (`commands.full`; without it, the fast check if something came
 in), pushes, opens the pull request, waits for CI when
@@ -203,7 +207,8 @@ the project requires it, and merges.
   that changes something. Keep what both sides say, once: two new sections
   both stay, and a line that both sides changed becomes one line with both
   changes. Remove the marks. Reply with one line.`
-  Then run the same `factory merge` command again. It refuses a join that
+  Then run the same `factory merge` command again, at once: other merges wait
+  10 minutes for it. It refuses a join that
   touched another file (exit 3), runs the checks, and merges.
 - exit 3 (conflict with the default branch): if the ticket has builds left,
   `factory set <id> building`, and go back to step 5 for this ticket with
