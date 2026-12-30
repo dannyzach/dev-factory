@@ -39,8 +39,8 @@
 //
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -60,6 +60,7 @@ const DEFAULTS = {
   maxParallel: 3,
   maxRounds: 2,
   commands: { setup: "true", check: "true", full: "", e2e: "true", screenshot: "true", preflight: "true" },
+  testQueue: ["check", "full"],
   editChecks: {},
   testPaths: ["tests/**", "test/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py"],
   protected: [],
@@ -97,10 +98,103 @@ function run(cmd, args, cwd, env = {}) {
 }
 
 // Runs one of the project's own commands (from factory/config.json) in a shell.
-function shell(command, cwd) {
+function shell(command, cwd, env) {
   const sh = process.env.FACTORY_SHELL ?? (process.platform === "win32" ? "bash" : "/bin/sh");
-  return run(sh, ["-c", command], cwd);
+  return run(sh, ["-c", command], cwd, env);
 }
+
+// ---------- queues between sessions ----------
+
+// A turn is a folder that holds one file, which names the process that has the
+// turn. The folder arrives with the file in it by one rename, which fails while
+// another process has the turn. The turn of a process that ended is free: only
+// the one that deletes its file by name removes the folder.
+const turns = new Map();
+const MAX_TURN_MS = 3 * 3600_000;
+
+function turnHolder(dir) {
+  try {
+    const file = readdirSync(dir)[0];
+    return file ? { file, ...JSON.parse(readFileSync(join(dir, file), "utf8")) } : {};
+  } catch {
+    return undefined; // it changed while we looked
+  }
+}
+
+function turnIsFree(h, who) {
+  if (!h.file) return true;
+  if (h.until) return h.who === who || Date.now() > h.until;
+  // The number of a process can come back after a restart of the computer.
+  if (Date.now() - h.at > MAX_TURN_MS || h.at < Date.now() - uptime() * 1000) return true;
+  try {
+    process.kill(h.pid, 0);
+    return false;
+  } catch (e) {
+    return e.code !== "EPERM";
+  }
+}
+
+// Waits for the turn `dir` and takes it until endTurn or the end of this process.
+// A queue only saves time: where its folder cannot be written, the work goes on.
+function takeTurn(dir, name, who, pollMs) {
+  const file = `${process.pid}-${Date.now()}`;
+  const mine = `${dir}.${file}`;
+  const wait = Number(process.env.FACTORY_POLL_MS ?? pollMs);
+  let told = false;
+  try {
+    mkdirSync(mine, { recursive: true });
+    for (let odd = 0; odd < 100; ) {
+      writeFileSync(join(mine, file), JSON.stringify({ pid: process.pid, who, at: Date.now() }));
+      try {
+        renameSync(mine, dir);
+        turns.set(dir, file);
+        return;
+      } catch {}
+      const h = turnHolder(dir);
+      if (h && !turnIsFree(h, who)) {
+        if (!told) console.error(`factory: waiting for the ${name}: ${h.who}`);
+        told = true;
+        odd = 0;
+        sleep(wait);
+        continue;
+      }
+      if (h) dropTurn(dir, h.file);
+      odd++;
+      sleep(10);
+    }
+  } catch {}
+  try {
+    rmSync(mine, { recursive: true, force: true });
+  } catch {}
+}
+
+function dropTurn(dir, file) {
+  try {
+    if (file) unlinkSync(join(dir, file));
+    rmdirSync(dir);
+  } catch {}
+}
+
+function endTurn(dir) {
+  if (turns.has(dir)) dropTurn(dir, turns.get(dir));
+  turns.delete(dir);
+}
+
+// Leaves the turn to `who` for some minutes after this process ends.
+function keepTurn(dir, who, minutes) {
+  const file = turns.get(dir);
+  if (!file) return;
+  writeFileSync(`${dir}.${file}`, JSON.stringify({ who, until: Date.now() + minutes * 60_000 }));
+  renameSync(`${dir}.${file}`, join(dir, file));
+  turns.delete(dir);
+}
+
+process.on("exit", () => [...turns.keys()].forEach(endTurn));
+
+// One merge at a time in a project: a merge of another session would make the
+// full suite of this one out of date.
+const mergeTurn = () => join(sharedDir(root()), "merging");
+const waitToMerge = (who) => takeTurn(mergeTurn(), "merge queue", who, 1000);
 
 function gitIn(cwd, args, allowFail = false) {
   const r = run("git", args, cwd);
@@ -536,14 +630,15 @@ function runSetup(worktree, cfg) {
 }
 
 // The test files a change touches: those it changed or added, and those that
-// name a code file it changed (its name without the extension, as a word:
-// an import of bom_build, or a path like ./slots.mjs). Naming more is safe;
-// the full suite before the merge catches what this misses.
+// name a file it changed: its name without the extension, as a word (an import
+// of bom_build, or a path like ./slots.mjs), but the full name of a text or
+// data file: the word "read" is in most tests, read.md is not. Naming more is
+// safe; the full suite before the merge catches what this misses.
 function touchedTests(mainRoot, worktree, cfg) {
   const { changes } = builderChanges(mainRoot, worktree);
   const isTestFile = (p) => matches(p, cfg.testPaths) && /(^test_.*|[._]test|\.spec)\.[A-Za-z0-9]+$/.test(p.split("/").pop());
   const changed = [...changes.keys()].filter((p) => !matches(p, cfg.ignore) && existsSync(join(worktree, p)));
-  const stems = [...new Set(changed.filter((p) => !matches(p, cfg.testPaths)).map((p) => p.split("/").pop().replace(/\.[^.]*$/, "")))]
+  const stems = [...new Set(changed.filter((p) => !matches(p, cfg.testPaths)).map((p) => p.split("/").pop().replace(/\.(?!(md|txt|json|ya?ml|toml|csv)$)[^.]*$/, "")))]
     .filter((stem) => stem.length > 1)
     .map((stem) => new RegExp(`(^|[^A-Za-z0-9_])${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Za-z0-9_]|$)`, "m"));
   const all = new Set([...gitIn(worktree, ["ls-files"]).out.split("\n"), ...changed].filter((p) => p && isTestFile(p) && existsSync(join(worktree, p))));
@@ -563,7 +658,7 @@ function runCheck(cwd, cfg, mainRoot = root(), again = false) {
     if (!tests.length) return { ok: true, detail: "no test file touches this change: the full suite runs before the merge" };
     command = command.replace("{tests}", tests.map(quote).join(" "));
   }
-  return again ? runCommand(command, cwd, cfg) : runOnce(command, cwd, cfg);
+  return again ? runTests("check", command, cwd, cfg) : runOnce(command, cwd, cfg);
 }
 
 // A folder that all worktrees of the repository share. It is not in git.
@@ -594,19 +689,33 @@ function codeId(worktree) {
 // check before the merge never comes here.
 function runOnce(command, cwd, cfg) {
   const code = codeId(cwd);
-  if (!code) return runCommand(command, cwd, cfg);
+  if (!code) return runTests("check", command, cwd, cfg);
   const rules = [command, cfg.commands.setup, cfg.maxSkippedTests, cfg.skippedPattern];
   const saved = join(sharedDir(cwd), `passed-${createHash("sha256").update(JSON.stringify([code, ...rules])).digest("hex")}`);
   if (existsSync(saved)) return { ok: true, detail: `${readFileSync(saved, "utf8")}\n(not run again: it passed on the same code)` };
-  const r = runCommand(command, cwd, cfg);
+  const r = runTests("check", command, cwd, cfg);
   if (r.ok) writeFileSync(saved, r.detail);
+  return r;
+}
+
+// One test run at a time on this computer, over all projects: runs that each use
+// all processors make each other many times slower. `testQueue` names the
+// commands that wait; one that uses one processor does not need to. A merge
+// looks for its turn more often, because other merges wait for it. A test that
+// starts this script runs inside the turn of its own test run.
+function runTests(which, command, cwd, cfg) {
+  if (command === "true" || !cfg.testQueue.includes(which) || process.env.FACTORY_IN_TEST_QUEUE) return runCommand(command, cwd, cfg);
+  const turn = join(process.env.FACTORY_HOME ?? join(homedir(), ".factory"), "testing");
+  takeTurn(turn, "test queue", cwd, turns.has(mergeTurn()) ? 200 : 2000);
+  const r = runCommand(command, cwd, cfg);
+  endTurn(turn);
   return r;
 }
 
 // Runs a test command and fails it when tests were skipped: a suite that
 // skips its tests (no database, missing key) proves nothing.
 function runCommand(command, cwd, cfg) {
-  const r = shell(command, cwd);
+  const r = shell(command, cwd, { FACTORY_IN_TEST_QUEUE: "1" });
   const tail = r.out.split("\n").slice(-15).join("\n");
   if (!r.ok) return { ok: false, detail: `'${command}' failed:\n${tail}` };
   let skipped = 0;
@@ -1263,6 +1372,7 @@ function merge(id, branch) {
   const dirty = dirtyOutsideFactory();
   if (dirty.length) fail(`the line's checkout has uncommitted changes: ${dirty.join(", ")}`);
 
+  waitToMerge(id);
   const own = join(root(), ".claude", "worktrees", `merge-${id}`);
   let worktree = worktreeOf(branch);
   const temporary = !worktree || resolve(worktree) === resolve(own);
@@ -1288,6 +1398,8 @@ function merge(id, branch) {
       gitIn(worktree, ["add", "--", ...files]);
       const tree = gitIn(worktree, ["write-tree"]).out.trim();
       const head = gitIn(worktree, ["rev-parse", "HEAD"]).out.trim();
+      // Another merge now would change the same lines again.
+      keepTurn(mergeTurn(), id, 10);
       finishMerge(t, { result: "docs-conflict", detail: `conflict with the latest ${cfg.defaultBranch} only in documents`, files, worktree, tree, head }, branch, 6);
     }
     gitIn(worktree, ["merge", "--abort"], true);
@@ -1299,7 +1411,7 @@ function merge(id, branch) {
   // Without it, the fast check runs again when the default branch moved.
   if (cfg.commands.full) {
     const setup = runSetup(worktree, cfg);
-    const full = setup.ok ? runCommand(cfg.commands.full, worktree, cfg) : setup;
+    const full = setup.ok ? runTests("full", cfg.commands.full, worktree, cfg) : setup;
     if (!full.ok) {
       cleanup();
       finishMerge(t, { result: "checks-failed", detail: `the full suite, with the latest ${cfg.defaultBranch}: ${full.detail}` }, branch, 4);
@@ -1332,6 +1444,7 @@ function merge(id, branch) {
 // factory/ differs, so product code can never arrive this way.
 function close() {
   const cfg = config();
+  waitToMerge("the ledger");
   commitLedger("factory: update ledger");
   const ahead = aheadOf(fetchDefault());
   if (!ahead.length) return console.log(JSON.stringify({ result: "nothing-to-send" }));
@@ -1352,6 +1465,7 @@ function mergeDocs(title) {
   const cfg = config();
   const dirty = dirtyOutsideFactory();
   if (dirty.length) fail(`uncommitted changes: ${dirty.join(", ")}. Commit what belongs to this merge first.`);
+  waitToMerge(title);
   commitLedger(title);
   const stop = (outcome, code) => {
     console.log(JSON.stringify(outcome));

@@ -3,7 +3,7 @@
 //   node --test plugins/factory/test/
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -48,7 +48,7 @@ function sandbox(config = {}, sessionBranch = true) {
   git(work, "commit", "--quiet", "-m", "start");
   git(work, "push", "--quiet", "-u", "origin", "main");
   if (sessionBranch) git(work, "checkout", "--quiet", "-b", "session");
-  return { dir, work, bare, env: { ...process.env, FACTORY_GH: FAKE_GH, FAKE_GH_DIR: dir, FAKE_REMOTE: bare, FACTORY_POLL_MS: "10" } };
+  return { dir, work, bare, env: { ...process.env, FACTORY_GH: FAKE_GH, FAKE_GH_DIR: dir, FAKE_REMOTE: bare, FACTORY_POLL_MS: "10", FACTORY_HOME: join(dir, "home"), FACTORY_IN_TEST_QUEUE: "" } };
 }
 
 function cli(sb, args, extra = {}) {
@@ -1067,4 +1067,126 @@ test("a record can be rejected with a reason", () => {
   assert.match(cli(sb, ["show", "L-001"]).out, /status: rejected[\s\S]*nobody prints/);
   assert.match(cli(sb, ["board"]).out, /LATER, CLOSED \(1\)\n  L-001 -> rejected  Print button/);
   assert.match(cli(sb, ["add", "--from", "L-001"]).out, /L-001 is closed: rejected/);
+});
+
+test("check picks tests for a document by its full name, and for code by its name", () => {
+  const sb = sandbox({ commands: { check: "mkdir -p .factory && echo {tests} > .factory/ran" } });
+  write(sb.work, "tests/test_words.txt", "we read the design of the app\n");
+  write(sb.work, "tests/test_prompt.txt", "opens prompts/read.md\n");
+  write(sb.work, "tests/test_slots.txt", "import slots\n");
+  git(sb.work, "add", "-A");
+  git(sb.work, "commit", "--quiet", "-m", "tests");
+  const id = ticketWithSpec(sb, "A prompt and a helper", SPEC);
+  const { worktree } = build(sb, id, { "prompts/read.md": "Read it.\n", "docs/design.md": "x\n", "src/app.json": "{}\n", "src/slots.py": "x\n" });
+  assert.equal(cli(sb, ["check", worktree]).code, 0);
+  assert.equal(readFileSync(join(worktree, ".factory", "ran"), "utf8"), "tests/test_prompt.txt tests/test_slots.txt\n");
+});
+
+// Starts the CLI without waiting for it; the promise gives its exit code and output.
+function start(sb, args, env = {}) {
+  const child = spawn(process.execPath, ["--no-warnings", CLI, ...args], { cwd: sb.work, env: { ...sb.env, ...env } });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  return { child, done: new Promise((ok) => child.on("close", (code) => ok({ code, out }))) };
+}
+const until = async (ready) => {
+  for (let i = 0; i < 400 && !ready(); i++) await new Promise((ok) => setTimeout(ok, 25));
+  assert.ok(ready(), "did not happen in 10 seconds");
+};
+const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
+const ONE = { "src/app.txt": "one\ntwo\nthree\nfour\n", "tests/test_app.txt": "test one\ntest four\n" };
+const SLOW = "echo start >> \"$LOG\"; sleep 0.4; echo end >> \"$LOG\"";
+
+test("the test runs of two projects on one computer go one after the other", async () => {
+  const a = sandbox({ commands: { check: SLOW } });
+  const b = sandbox({ commands: { check: SLOW } });
+  const env = { LOG: join(a.dir, "log"), FACTORY_HOME: join(a.dir, "home") };
+  const trees = [a, b, b].map((sb, i) => build(sb, `T-00${i + 1}`, { ...ONE, "src/n.txt": `${i}\n` }).worktree);
+  const all = await Promise.all([a, b, b].map((sb, i) => start(sb, ["check", trees[i]], env).done));
+  assert.deepEqual(all.map((r) => r.code), [0, 0, 0], JSON.stringify(all));
+  assert.deepEqual(lines(env.LOG), ["start", "end", "start", "end", "start", "end"]);
+  assert.match(all.map((r) => r.out).join(""), /waiting for the test queue/);
+  assert.deepEqual(readdirSync(env.FACTORY_HOME), [], "nothing stays behind");
+});
+
+test("a run outside testQueue, a run started by a test, and a computer without a writable home do not wait", async () => {
+  const sb = sandbox({ commands: { check: SLOW } });
+  const env = { LOG: join(sb.dir, "log") };
+  const holder = start(sb, ["check", build(sb, "T-001", ONE).worktree], { ...env, LOG: join(sb.dir, "other") });
+  await until(() => lines(join(sb.dir, "other")).length === 1);
+  const { worktree } = build(sb, "T-002", { ...ONE, "src/n.txt": "2\n" });
+  assert.doesNotMatch(cli(sb, ["check", worktree], { env: { ...env, FACTORY_IN_TEST_QUEUE: "1" } }).out, /waiting/);
+  await holder.done;
+
+  write(sb.dir, "file", "not a folder");
+  write(worktree, "src/n.txt", "3\n");
+  assert.equal(cli(sb, ["check", worktree], { env: { ...env, FACTORY_HOME: join(sb.dir, "file") } }).code, 0);
+
+  const free = sandbox({ testQueue: ["full"], commands: { check: "ls \"$FACTORY_HOME\" 2>/dev/null; true" } });
+  const r = cli(free, ["check", build(free, "T-001", ONE).worktree]);
+  assert.equal(r.json.ok, true, r.out);
+  assert.equal(existsSync(join(free.dir, "home")), false);
+});
+
+test("a session that was killed does not block the test queue", async () => {
+  const sb = sandbox({ commands: { check: SLOW } });
+  const env = { LOG: join(sb.dir, "log") };
+  const dead = start(sb, ["check", build(sb, "T-001", ONE).worktree], env);
+  await until(() => lines(env.LOG).length === 1);
+  dead.child.kill("SIGKILL");
+  await until(() => dead.child.signalCode);
+  const { worktree } = build(sb, "T-002", { ...ONE, "src/n.txt": "2\n" });
+  // Several waiters find the dead one at the same time; still only one goes in.
+  const log = { LOG: join(sb.dir, "log2") };
+  const others = [worktree, build(sb, "T-003", { ...ONE, "src/n.txt": "3\n" }).worktree, build(sb, "T-004", { ...ONE, "src/n.txt": "4\n" }).worktree];
+  const all = await Promise.all(others.map((w) => start(sb, ["check", w], log).done));
+  assert.deepEqual(all.map((r) => r.code), [0, 0, 0], JSON.stringify(all));
+  assert.deepEqual(lines(log.LOG), ["start", "end", "start", "end", "start", "end"]);
+});
+
+// Two sessions of one project: each has its own checkout, on its own branch.
+function twoSessions(config) {
+  const sb = sandbox(config);
+  const ids = [1, 2].map((n) => ticketWithSpec(sb, `Ticket ${n}`, `type: feature\nfiles:\n  - src/new${n}.txt\nline_budget: 5`));
+  ids.forEach((id) => cli(sb, ["set", id, "approved"]));
+  const branches = ids.map((id, i) => build(sb, id, { [`src/new${i + 1}.txt`]: "x\n" }).branch);
+  cli(sb, ["commit-ledger", "approved"]);
+  const other = join(sb.dir, "session-2");
+  git(sb.work, "worktree", "add", "--quiet", "-b", "session-2", other);
+  return { sb, ids, branches, sessions: [sb, { ...sb, work: other }] };
+}
+
+test("two sessions of one project merge one after the other, and the second checks with the first in it", async () => {
+  const { sb, ids, branches, sessions } = twoSessions({ testQueue: [], commands: { full: `ls src >> "$LOG"; ${SLOW}` } });
+  const env = { LOG: join(sb.dir, "log") };
+  const runs = sessions.map((s, i) => start(s, ["merge", ids[i], branches[i]], env).done);
+  const all = await Promise.all(runs);
+  assert.deepEqual(all.map((r) => r.code), [0, 0], JSON.stringify(all));
+  assert.match(all.map((r) => r.out).join(""), /waiting for the merge queue/);
+  const log = lines(env.LOG);
+  assert.deepEqual(log.filter((l) => /start|end/.test(l)), ["start", "end", "start", "end"]);
+  const second = log.slice(log.indexOf("end") + 1);
+  assert.ok(second.includes("new1.txt") && second.includes("new2.txt"), log.join(" "));
+});
+
+test("a merge that waits for its documents keeps its turn; the same ticket goes on, another one waits", async () => {
+  const { sb, id, branch, tree } = docsConflict();
+  const next = ticketWithSpec(sb, "Next", SPEC);
+  const b = build(sb, next, { "src/next.txt": "x\n" });
+  cli(sb, ["set", next, "approved"]);
+  cli(sb, ["commit-ledger", "next"]);
+  const other = join(sb.dir, "session-2");
+  git(sb.work, "worktree", "add", "--quiet", "-b", "session-2", other);
+  let ended = false;
+  const waiting = start({ ...sb, work: other }, ["merge", next, b.branch]);
+  waiting.done.then(() => (ended = true));
+  await new Promise((ok) => setTimeout(ok, 800));
+  assert.equal(ended, false, "the turn belongs to the first ticket");
+  write(tree, "README.md", "theirs\nmine\n");
+  const r = cli(sb, ["merge", id, branch]);
+  assert.equal(r.code, 0, r.out);
+  const w = await waiting.done;
+  assert.equal(w.code, 0, w.out);
+  assert.match(w.out, new RegExp(`waiting for the merge queue: ${id}`));
 });
